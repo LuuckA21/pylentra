@@ -112,4 +112,4 @@ The user decided all three in this conversation.
 
 ## Release
 
-This is a format change: the numbers rise and going back to 0.x becomes read-only. It ships in the release the user chooses, as a 0.x before the 1.0 RC (#34) or as part of it, to be confirmed with the user.
+Approved by the user. It ships as **0.11.0**, before the 1.0 release candidate (#34), so the new format gets real use first. The guarantee therefore starts at 0.11: the README says "from 0.11 on", and 0.10 and older open the new files read-only.
