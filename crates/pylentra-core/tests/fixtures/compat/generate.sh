@@ -16,6 +16,7 @@ for tag in "$@"; do
     flags=
     if grep -q '^pub mod snippets;' "$core/src/lib.rs"; then flags+=' --cfg has_snippets'; fi
     if grep -q '^pub mod export;' "$core/src/lib.rs"; then flags+=' --cfg has_export'; fi
+    if grep -q 'Result<(String, u32)' "$core/src/export.rs" 2>/dev/null; then flags+=' --cfg export_counts'; fi
     if grep -q 'pub extra: toml::Table' "$core/src/model.rs"; then flags+=' --cfg has_extra'; fi
     (cd "$dir/src" && RUSTFLAGS=$flags CARGO_TARGET_DIR=$dir/target CARGO_INCREMENTAL=0 \
         cargo run --locked -p pylentra-core --example generate -- "$dir/out")

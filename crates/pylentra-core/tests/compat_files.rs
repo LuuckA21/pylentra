@@ -3,6 +3,7 @@
 
 use pylentra_core::export;
 use pylentra_core::known_hosts::{HostKeyStatus, KnownHosts};
+use pylentra_core::model::ForwardRule;
 use pylentra_core::snippets::SnippetStore;
 use pylentra_core::store::{ConnectionStore, LoadOutcome, SettingsStore};
 use std::fs;
@@ -97,8 +98,14 @@ fn edit(dir: &Path, expected: &mut Files) {
 
     let mut c = stores.connections.library().connections[0].clone();
     c.name = "edited".into();
+    // Changes a forward that may hold unknown keys, so they have to be merged, not copied.
+    let ForwardRule::Local { auto_start, .. } = &mut c.forwards[0] else {
+        panic!("the first forward is Local");
+    };
+    *auto_start = false;
     stores.connections.upsert_connection(c).unwrap();
     expected.connections["connections"][0]["name"] = "edited".into();
+    expected.connections["connections"][0]["forwards"][0]["auto_start"] = false.into();
     expected.connections["version"] = 4.into();
 
     if let (Some(store), Some(file)) = (&mut stores.snippets, &mut expected.snippets) {
@@ -203,4 +210,35 @@ fn a_newer_file_keeps_everything() {
     assert_eq!(saved.connections, expected.connections);
     assert_eq!(saved.snippets, expected.snippets);
     assert_eq!(saved.settings, expected.settings);
+}
+
+/// Every name a release has written. A renamed one would silently reset the setting.
+#[test]
+fn every_released_settings_name_still_loads() {
+    let released: [(&str, &[&str]); 3] = [
+        ("theme", &["System", "Light", "Dark"]),
+        (
+            "terminal_theme",
+            &[
+                "app",
+                "dracula",
+                "nord",
+                "solarized_dark",
+                "solarized_light",
+            ],
+        ),
+        ("cursor_style", &["block", "bar", "underline"]),
+    ];
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("settings.toml");
+    for (key, names) in released {
+        for name in names {
+            fs::write(&path, format!("{key} = \"{name}\"\n")).unwrap();
+            let (store, outcome) = SettingsStore::load(path.clone());
+            assert_eq!(outcome, LoadOutcome::Ok);
+            // A default that was renamed reads back under its new name.
+            let loaded = Table::try_from(store.get()).unwrap();
+            assert_eq!(loaded[key].as_str(), Some(*name), "{key}");
+        }
+    }
 }

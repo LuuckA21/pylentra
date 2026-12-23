@@ -184,6 +184,9 @@ fn main() {
         let text =
             pylentra_core::export::export(store.library(), &snippets, "2026-01-01T00:00:00Z")
                 .unwrap();
+        // Since 0.11.0 it also counts what it left out.
+        #[cfg(export_counts)]
+        let text = text.0;
         std::fs::write(out.join("export.toml"), text).unwrap();
     }
 
