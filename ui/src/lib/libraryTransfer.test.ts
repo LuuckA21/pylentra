@@ -184,7 +184,7 @@ test("export says how many items were left out", async () => {
   expect(messages()).toEqual([
     [
       "success",
-      "Library exported to /x/a.toml — 2 items that need a newer version were left out.",
+      "Library exported to /x/a.toml — Left out because they need a newer version: 2.",
     ],
   ]);
 });

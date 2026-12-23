@@ -319,8 +319,8 @@ export const en = {
   "library.networkKey": "key on a network path, read when connecting: {path}",
   "library.forwards": "forwards, not started automatically: {list}",
   "library.forwardsLeftOut":
-    "{n} port forwards need a newer version and are left out",
-  "library.exportLeftOut": "{n} items that need a newer version were left out.",
+    "Port forwards left out because they need a newer version: {n}",
+  "library.exportLeftOut": "Left out because they need a newer version: {n}.",
   "library.summary":
     "Groups in the file: {new} new, {reused} already present. Snippets: {global} new global, {perConnection} tied to connections.",
   "library.importN": "Import ({n})",

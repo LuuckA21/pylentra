@@ -324,9 +324,9 @@ export const it: Record<MessageKey, string> = {
     "chiave su un percorso di rete, letta alla connessione: {path}",
   "library.forwards": "inoltri, non avviati automaticamente: {list}",
   "library.forwardsLeftOut":
-    "{n} port forward richiedono una versione più recente e vengono esclusi",
+    "Port forward esclusi perché richiedono una versione più recente: {n}",
   "library.exportLeftOut":
-    "{n} elementi che richiedono una versione più recente sono stati esclusi.",
+    "Elementi esclusi perché richiedono una versione più recente: {n}.",
   "library.summary":
     "Gruppi nel file: {new} nuovi, {reused} già presenti. Snippet: {global} globali nuovi, {perConnection} legati alle connessioni.",
   "library.importN": "Importa ({n})",
