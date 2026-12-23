@@ -45,26 +45,6 @@ pub(crate) fn lenient_or_default<'de, D: Deserializer<'de>, T: DeserializeOwned 
     Ok(lenient(d)?.unwrap_or_default())
 }
 
-/// Reads the unknown keys of a flattened `extra`, dropping values with no TOML
-/// form (`null`, also nested): a non-finite float (`nan`) reaches the UI as
-/// `null`, which `toml::Value` would refuse on the way back.
-pub(crate) fn lenient_extra<'de, D: Deserializer<'de>>(d: D) -> Result<toml::Table, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Lenient {
-        V(toml::Value),
-        Skip(serde::de::IgnoredAny),
-    }
-    let raw = std::collections::BTreeMap::<String, Lenient>::deserialize(d)?;
-    Ok(raw
-        .into_iter()
-        .filter_map(|(k, v)| match v {
-            Lenient::V(v) => Some((k, v)),
-            Lenient::Skip(_) => None,
-        })
-        .collect())
-}
-
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -130,9 +110,6 @@ pub struct Connection {
     )]
     #[ts(optional)]
     pub notes: Option<String>,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -188,14 +165,12 @@ pub struct Group {
     )]
     #[ts(optional)]
     pub color: Option<TagColor>,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, TS)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, TS)]
 #[ts(export)]
 pub enum Theme {
+    #[default]
     System,
     Light,
     Dark,
@@ -227,6 +202,7 @@ pub enum CursorStyle {
 #[serde(default)]
 #[ts(export)]
 pub struct Settings {
+    #[serde(deserialize_with = "lenient_or_default")]
     pub theme: Theme,
     pub font_family: String,
     pub font_size: u16,
@@ -249,9 +225,6 @@ pub struct Settings {
     pub sftp_show_hidden: bool,
     /// Fraction of the window width, within `SFTP_PANEL_WIDTH`.
     pub sftp_panel_width: f32,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
 impl Default for Settings {
@@ -275,7 +248,6 @@ impl Default for Settings {
             check_updates: true,
             sftp_show_hidden: false,
             sftp_panel_width: 0.3,
-            extra: toml::Table::new(),
         }
     }
 }
@@ -592,7 +564,6 @@ mod tests {
             color: None,
             icon: None,
             notes: None,
-            extra: Default::default(),
         }
     }
 

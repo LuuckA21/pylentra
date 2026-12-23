@@ -99,18 +99,7 @@ fn invalid_file(e: impl ToString) -> CoreError {
     CoreError::invalid("file", e.to_string())
 }
 
-fn without_extra<T: Clone>(items: &[T], extra: fn(&mut T) -> &mut toml::Table) -> Vec<T> {
-    items
-        .iter()
-        .cloned()
-        .map(|mut x| {
-            extra(&mut x).clear();
-            x
-        })
-        .collect()
-}
-
-/// Serializes the library and snippets; unknown (`extra`) fields are never written.
+/// Serializes the library and snippets; what this version does not understand is never written.
 pub fn export(
     library: &Library,
     snippets: &[Snippet],
@@ -120,9 +109,9 @@ pub fn export(
         format: EXPORT_FORMAT.into(),
         version: EXPORT_VERSION,
         exported_at: exported_at.into(),
-        groups: without_extra(&library.groups, |g| &mut g.extra),
-        connections: without_extra(&library.connections, |c| &mut c.extra),
-        snippets: without_extra(snippets, |s| &mut s.extra),
+        groups: library.groups.clone(),
+        connections: library.connections.clone(),
+        snippets: snippets.to_vec(),
     };
     toml::to_string_pretty(&file).map_err(|e| CoreError::invalid("export", e.to_string()))
 }
@@ -321,6 +310,7 @@ pub fn plan(
 mod tests {
     use super::*;
     use crate::model::{AuthMethod, ConnIcon, ForwardRule, TagColor, expand_home};
+    use crate::store::ConnectionStore;
     use std::cell::RefCell;
     use std::path::PathBuf;
 
@@ -338,7 +328,6 @@ mod tests {
             color: None,
             icon: None,
             notes: None,
-            extra: toml::Table::new(),
         }
     }
 
@@ -347,7 +336,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: "Prod".into(),
             color: None,
-            extra: toml::Table::new(),
         };
         let mut a = conn("a", AuthMethod::Password { save: true });
         a.group_id = Some(group.id);
@@ -365,7 +353,6 @@ mod tests {
             text: "ls".into(),
             run: true,
             connection_id: Some(b.id),
-            extra: toml::Table::new(),
         };
         let library = Library {
             groups: vec![group],
@@ -373,12 +360,6 @@ mod tests {
             ..Library::default()
         };
         (library, vec![snippet])
-    }
-
-    fn future() -> toml::Table {
-        let mut t = toml::Table::new();
-        t.insert("futuro".into(), 1.into());
-        t
     }
 
     #[test]
@@ -395,13 +376,20 @@ mod tests {
     }
 
     #[test]
-    fn extra_fields_and_secrets_are_not_exported() {
-        let (mut library, mut snippets) = sample();
-        library.groups[0].extra = future();
-        library.connections[0].extra = future();
-        snippets[0].extra = future();
-        let text = export(&library, &snippets, "now").unwrap();
-        assert!(!text.contains("futuro"));
+    fn unknown_fields_and_secrets_are_not_exported() {
+        let d = tempfile::TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let id = Uuid::new_v4();
+        std::fs::write(
+            &path,
+            format!(
+                "version = 3\nfuturo = 1\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nfuturo_c = 1\nauth = {{ type = \"Password\", save = true, futuro_a = 1 }}\n"
+            ),
+        )
+        .unwrap();
+        let (store, _) = ConnectionStore::load(path).unwrap();
+        let text = export(store.library(), &[], "now").unwrap();
+        assert!(!text.contains("futuro"), "{text}");
         assert!(!text.contains("password ="));
     }
 
@@ -486,7 +474,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: name.into(),
             color: None,
-            extra: toml::Table::new(),
         }
     }
 
@@ -497,7 +484,6 @@ mod tests {
             text: "ls".into(),
             run: false,
             connection_id,
-            extra: toml::Table::new(),
         }
     }
 
