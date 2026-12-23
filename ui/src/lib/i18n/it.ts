@@ -343,6 +343,8 @@ export const it: Record<MessageKey, string> = {
   "error.config.jump_cycle": "La catena di jump host contiene un ciclo.",
   "error.config.jump_too_deep":
     "La catena di jump host è troppo lunga (massimo 5).",
+  "error.config.needs_newer":
+    "Questa connessione richiede una versione più recente di Pylentra.",
   "error.config.read_only":
     "La configurazione è stata scritta da una versione più recente ed è in sola lettura.",
   "error.config.unsupported_version":

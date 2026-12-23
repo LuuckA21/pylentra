@@ -10,6 +10,7 @@
   import { library, saveConnection } from "../lib/stores/library.svelte";
   import { isApiError, toast, toastError } from "../lib/stores/toasts.svelte";
   import {
+    isKnown,
     newForward,
     num,
     toRule,
@@ -55,13 +56,15 @@
   let passphrase = $state("");
   let jumpVia = $state(initial?.jump_via ?? "");
   let forwards = $state<ForwardDraft[]>(
-    (initial?.forwards ?? []).map((r) => ({
+    (initial?.forwards ?? []).filter(isKnown).map((r) => ({
       bind_host: "",
       dest_host: "",
       dest_port: null,
       ...r,
     })),
   );
+  // Not editable here, but saving must not drop them.
+  const unknownForwards = (initial?.forwards ?? []).filter((r) => !isKnown(r));
   let errors = $state<Record<string, string>>({});
   let saving = $state(false);
   let formEl: HTMLFormElement | undefined = $state();
@@ -86,7 +89,9 @@
 
   function build(): Connection {
     let method: AuthMethod =
-      authType === "Auto" ? { type: "Auto" } : { type: "Agent" };
+      authType === "Auto" || authType === "Unknown"
+        ? { type: authType }
+        : { type: "Agent" };
     if (authType === "Password")
       method = { type: "Password", save: savePassword };
     if (authType === "Key")
@@ -107,7 +112,7 @@
       ...(color && { color }),
       ...(icon && { icon }),
       ...(notes.trim() && { notes }),
-      forwards: forwards.map(toRule),
+      forwards: [...forwards.map(toRule), ...unknownForwards],
     };
   }
 

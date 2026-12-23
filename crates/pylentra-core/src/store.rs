@@ -1,6 +1,6 @@
 use crate::error::CoreError;
 use crate::keep::merged;
-use crate::model::{Connection, Group, MAX_JUMP_DEPTH, Settings, Warning};
+use crate::model::{AuthMethod, Connection, ForwardRule, Group, MAX_JUMP_DEPTH, Settings, Warning};
 use crate::secrets::{SecretKind, SecretStore};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -229,6 +229,18 @@ impl ConnectionStore {
         if c.notes.as_deref().is_some_and(|n| n.trim().is_empty()) {
             c.notes = None;
         }
+        // A saved connection keeps its unknown parts, but gains none.
+        let unknown = |c: &Connection| c.forwards.iter().filter(|f| !f.is_known()).count();
+        match self.library.connections.iter().find(|x| x.id == c.id) {
+            Some(old) => {
+                if (c.auth == AuthMethod::Unknown && old.auth != AuthMethod::Unknown)
+                    || unknown(&c) > unknown(old)
+                {
+                    return Err(CoreError::NeedsNewer);
+                }
+            }
+            None => strip_unknown(&mut c)?,
+        }
         let warnings = c.validate()?;
         let mut candidate = self.library.clone();
         let id = c.id;
@@ -355,17 +367,35 @@ impl ConnectionStore {
         self.commit(candidate)
     }
 
-    /// `[first hop, ..., target]`.
+    /// `[first hop, ..., target]`, every hop with an auth this version can use.
     pub fn jump_chain(&self, id: Uuid) -> Result<Vec<Connection>, CoreError> {
-        chain_in(&self.library.connections, id)
+        let chain = chain_in(&self.library.connections, id)?;
+        if chain.iter().any(|c| c.auth == AuthMethod::Unknown) {
+            return Err(CoreError::NeedsNewer);
+        }
+        Ok(chain)
     }
+}
+
+/// A new connection has no file table to take unknown data from: an unknown auth is
+/// refused, unknown forwards are left behind.
+fn strip_unknown(c: &mut Connection) -> Result<(), CoreError> {
+    if c.auth == AuthMethod::Unknown {
+        return Err(CoreError::NeedsNewer);
+    }
+    c.forwards.retain(ForwardRule::is_known);
+    Ok(())
 }
 
 /// Validates `conns` and appends them to `candidate`; ids and jump hosts
 /// may refer to each other, but not to anything missing or already taken.
-fn append_connections(candidate: &mut Library, conns: Vec<Connection>) -> Result<usize, CoreError> {
+fn append_connections(
+    candidate: &mut Library,
+    mut conns: Vec<Connection>,
+) -> Result<usize, CoreError> {
     let mut seen: HashSet<Uuid> = candidate.connections.iter().map(|x| x.id).collect();
-    for c in &conns {
+    for c in &mut conns {
+        strip_unknown(c)?;
         c.validate()?;
         if !seen.insert(c.id) {
             return Err(CoreError::invalid("id", "already exists"));
@@ -478,7 +508,7 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AuthMethod, ConnIcon, TagColor, Theme};
+    use crate::model::{AuthMethod, ConnIcon, ForwardRule, TagColor, Theme};
     use crate::secrets::{MemorySecretStore, SecretKind};
     use tempfile::TempDir;
 
@@ -796,6 +826,116 @@ mod tests {
         let (s, outcome) = ConnectionStore::load(path).unwrap();
         assert!(matches!(outcome, LoadOutcome::Ok));
         assert_eq!(s.get(id).unwrap().forwards.len(), 1);
+    }
+
+    const UNKNOWN: &str =
+        "auth = { type = \"Fido\", device = \"x\" }\nforwards = [{ type = \"Udp\", port = 53 }]\n";
+
+    /// A store read from a file with one connection, `rest` added to it.
+    fn loaded(rest: &str) -> (TempDir, ConnectionStore, Uuid) {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let id = Uuid::new_v4();
+        fs::write(
+            &path,
+            format!(
+                "version = 3\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\n{rest}"
+            ),
+        )
+        .unwrap();
+        let (s, outcome) = ConnectionStore::load(path).unwrap();
+        assert!(matches!(outcome, LoadOutcome::Ok), "{outcome:?}");
+        (d, s, id)
+    }
+
+    #[test]
+    fn unknown_auth_and_forward_survive() {
+        let (d, mut s, id) = loaded(UNKNOWN);
+        let path = d.path().join("connections.toml");
+        let before = table(&path);
+        let g = group("g");
+        s.upsert_group(g.clone()).unwrap();
+        let mut c = s.get(id).unwrap().clone();
+        c.group_id = Some(g.id);
+        s.upsert_connection(c).unwrap();
+        let after = table(&path);
+        for key in ["auth", "forwards"] {
+            assert_eq!(after["connections"][0][key], before["connections"][0][key]);
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("Unknown"), "{text}");
+    }
+
+    #[test]
+    fn unknown_auth_cannot_be_added() {
+        let (_d, mut s, id) = loaded("auth = { type = \"Agent\" }\n");
+        let new = Connection {
+            auth: AuthMethod::Unknown,
+            ..conn("a")
+        };
+        assert!(matches!(
+            s.upsert_connection(new.clone()),
+            Err(CoreError::NeedsNewer)
+        ));
+        assert!(matches!(
+            s.import(vec![new], None),
+            Err(CoreError::NeedsNewer)
+        ));
+        let mut saved = s.get(id).unwrap().clone();
+        saved.auth = AuthMethod::Unknown;
+        assert!(matches!(
+            s.upsert_connection(saved),
+            Err(CoreError::NeedsNewer)
+        ));
+        assert_eq!(s.library().connections.len(), 1);
+    }
+
+    #[test]
+    fn a_saved_connection_gains_no_unknown_forward() {
+        let (_d, mut s, id) = loaded(UNKNOWN);
+        let mut c = s.get(id).unwrap().clone();
+        c.forwards.push(ForwardRule::Unknown);
+        assert!(matches!(s.upsert_connection(c), Err(CoreError::NeedsNewer)));
+    }
+
+    #[test]
+    fn a_copy_leaves_unknown_forwards_behind() {
+        let (_d, mut s) = store();
+        let known = ForwardRule::Dynamic {
+            bind_host: "127.0.0.1".into(),
+            bind_port: 1080,
+            auto_start: false,
+        };
+        let copy = Connection {
+            forwards: vec![ForwardRule::Unknown, known.clone()],
+            ..conn("a")
+        };
+        s.upsert_connection(copy.clone()).unwrap();
+        assert_eq!(
+            s.get(copy.id).unwrap().forwards,
+            std::slice::from_ref(&known)
+        );
+        let imported = Connection {
+            id: Uuid::new_v4(),
+            ..copy
+        };
+        s.import(vec![imported.clone()], None).unwrap();
+        assert_eq!(s.get(imported.id).unwrap().forwards, [known]);
+    }
+
+    #[test]
+    fn jump_chain_refuses_unknown_auth() {
+        let (_d, mut s, id) = loaded(UNKNOWN);
+        assert!(matches!(s.jump_chain(id), Err(CoreError::NeedsNewer)));
+        let target = Connection {
+            jump_via: Some(id),
+            ..conn("t")
+        };
+        s.upsert_connection(target.clone()).unwrap();
+        assert!(matches!(
+            s.jump_chain(target.id),
+            Err(CoreError::NeedsNewer)
+        ));
     }
 
     #[test]

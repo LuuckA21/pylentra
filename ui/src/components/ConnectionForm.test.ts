@@ -362,3 +362,23 @@ test("a saved Dynamic rule opens as a SOCKS row without destination fields", () 
   expect(screen.getByLabelText("Bind address")).toBeTruthy();
   expect(screen.queryByLabelText("Destination port")).toBeNull();
 });
+
+test("saving keeps the auth and forwards this version does not know", async () => {
+  const connection: Connection = {
+    id: "c",
+    name: "n",
+    group_id: null,
+    host: "h",
+    port: 22,
+    username: "u",
+    auth: { type: "Unknown" },
+    jump_via: null,
+    forwards: [{ type: "Unknown" }],
+  };
+  render(ConnectionForm, { connection, onsaved: vi.fn(), oncancel: vi.fn() });
+  await save();
+  await waitFor(() => expect(api.connectionSave).toHaveBeenCalled());
+  const [c] = vi.mocked(api.connectionSave).mock.calls[0];
+  expect(c.auth).toEqual({ type: "Unknown" });
+  expect(c.forwards).toEqual([{ type: "Unknown" }]);
+});

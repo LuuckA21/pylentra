@@ -337,6 +337,8 @@ export const en = {
   "error.config.invalid": "Invalid value for {field}: {reason}",
   "error.config.jump_cycle": "The jump host chain contains a cycle.",
   "error.config.jump_too_deep": "The jump host chain is too deep (maximum 5).",
+  "error.config.needs_newer":
+    "This connection requires a newer version of Pylentra.",
   "error.config.read_only":
     "The configuration was written by a newer version and is read-only.",
   "error.config.unsupported_version":

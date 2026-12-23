@@ -170,7 +170,12 @@ pub fn preview(
                 }
                 _ => None,
             },
-            forwards: c.forwards.iter().map(ForwardRule::summary).collect(),
+            forwards: c
+                .forwards
+                .iter()
+                .filter(|f| f.is_known())
+                .map(ForwardRule::summary)
+                .collect(),
             network_key: match &c.auth {
                 AuthMethod::Key { path, .. } if is_network_path(&expand_home(path)) => {
                     Some(path.display().to_string())

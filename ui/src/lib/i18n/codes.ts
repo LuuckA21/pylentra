@@ -9,6 +9,7 @@ export const CORE_CODES = [
   "config.invalid",
   "config.jump_cycle",
   "config.jump_too_deep",
+  "config.needs_newer",
   "config.read_only",
   "config.unsupported_version",
   "forward.permission_denied",

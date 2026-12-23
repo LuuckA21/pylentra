@@ -153,7 +153,9 @@
                 <span class="main">
                   <span class="name">{c.connection.name}</span>
                   <span class="meta">
-                    {target(c)} · {t(`form.auth.${c.connection.auth.type}`)}
+                    {target(c)} · {c.connection.auth.type === "Unknown"
+                      ? ""
+                      : t(`form.auth.${c.connection.auth.type}`)}
                   </span>
                 </span>
                 {#if c.exists}<Pill>{t("import.exists")}</Pill>{/if}

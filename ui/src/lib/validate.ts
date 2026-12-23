@@ -11,6 +11,9 @@ export type ForwardDraft = {
   auto_start: boolean;
 };
 
+export type KnownRule = Exclude<ForwardRule, { type: "Unknown" }>;
+export const isKnown = (r: ForwardRule): r is KnownRule => r.type !== "Unknown";
+
 // Client-side mirror of Connection::validate and ForwardRule::validate in
 // crates/pylentra-core/src/model.rs. Keys are the field names the core reports.
 export type Draft = {

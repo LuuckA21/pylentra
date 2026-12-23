@@ -126,6 +126,9 @@ pub enum AuthMethod {
     Agent,
     /// The agent, then `SessionOptions::default_keys`, then password; nothing is saved.
     Auto,
+    /// A type from a newer version; the file keeps its table.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -151,6 +154,9 @@ pub enum ForwardRule {
         bind_port: u16,
         auto_start: bool,
     },
+    /// A type from a newer version; the file keeps its table. It never starts.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -346,6 +352,10 @@ impl Group {
 }
 
 impl ForwardRule {
+    pub fn is_known(&self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+
     /// `L bind:port:dest:port`, `R port:dest:port` or `D bind:port`, as in ssh(1).
     pub fn summary(&self) -> String {
         // IPv6 literals are bracketed, as in ssh(1).
@@ -379,14 +389,17 @@ impl ForwardRule {
                 bind_port,
                 ..
             } => format!("D {}:{bind_port}", b(bind_host)),
+            Self::Unknown => String::new(),
         }
     }
 
     pub fn set_auto_start(&mut self, on: bool) {
-        let (Self::Local { auto_start, .. }
+        if let Self::Local { auto_start, .. }
         | Self::Remote { auto_start, .. }
-        | Self::Dynamic { auto_start, .. }) = self;
-        *auto_start = on;
+        | Self::Dynamic { auto_start, .. } = self
+        {
+            *auto_start = on;
+        }
     }
 
     /// Reports fields as `<prefix>.<field>`, e.g. `forwards[0].bind_port`.
@@ -425,6 +438,8 @@ impl ForwardRule {
                 check_host(bind_host)?;
                 (bind_port, None)
             }
+            // Nothing here can be checked.
+            Self::Unknown => return Ok(()),
         };
         require_nonzero(*bind_port, format!("{prefix}.bind_port"))?;
         if let Some((host, port)) = dest {

@@ -136,6 +136,7 @@ impl Forwards {
                 bind_port,
                 ..
             } => start_dynamic(target, self.timeout, bind_host, *bind_port).await,
+            ForwardRule::Unknown => Err(CoreError::NeedsNewer),
         };
         let (state, result) = match started {
             Ok((active, bound_port)) => {
@@ -216,6 +217,7 @@ pub(crate) fn auto_start(rule: &ForwardRule) -> bool {
         ForwardRule::Local { auto_start, .. }
         | ForwardRule::Remote { auto_start, .. }
         | ForwardRule::Dynamic { auto_start, .. } => *auto_start,
+        ForwardRule::Unknown => false,
     }
 }
 
@@ -447,5 +449,15 @@ pub(crate) async fn accept_remote(
             let _ = copy_bidirectional(&mut channel.into_stream(), &mut tcp).await;
         }
         Ok(Err(_)) | Err(_) => reply.reject(ChannelOpenFailure::ConnectFailed).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_rule_never_auto_starts() {
+        assert!(!auto_start(&ForwardRule::Unknown));
     }
 }

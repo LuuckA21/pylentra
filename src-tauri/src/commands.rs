@@ -82,6 +82,8 @@ pub fn do_connection_save(
             save_passphrase, ..
         } => (false, *save_passphrase),
         AuthMethod::Agent | AuthMethod::Auto => (false, false),
+        // What it saved is not ours to forget.
+        AuthMethod::Unknown => (true, true),
     };
     let (keep_password, keep_passphrase) = keeps(&connection.auth);
     let old = store.get(connection.id).ok().map(|c| {
@@ -1036,6 +1038,39 @@ mod tests {
             secret(&state, pw.id, SecretKind::Password).as_deref(),
             Some("new")
         );
+    }
+
+    #[test]
+    fn connection_save_of_unknown_auth_keeps_the_secrets() {
+        let d = TempDir::new().unwrap();
+        let id = Uuid::new_v4();
+        std::fs::write(
+            d.path().join("connections.toml"),
+            format!(
+                "version = 3\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
+            ),
+        )
+        .unwrap();
+        let state =
+            AppState::load(d.path(), None, None, Arc::new(MemorySecretStore::default())).unwrap();
+        for kind in [SecretKind::Password, SecretKind::Passphrase] {
+            state
+                .secrets
+                .set(id, kind, &"s".to_string().into())
+                .unwrap();
+        }
+        let group = Group {
+            id: Uuid::new_v4(),
+            name: "g".into(),
+            color: None,
+        };
+        do_group_save(&state, group.clone()).unwrap();
+        let mut c = do_library_get(&state).connections.remove(0);
+        c.group_id = Some(group.id);
+        do_connection_save(&state, c, None, None).unwrap();
+        for kind in [SecretKind::Password, SecretKind::Passphrase] {
+            assert_eq!(secret(&state, id, kind).as_deref(), Some("s"));
+        }
     }
 
     #[test]

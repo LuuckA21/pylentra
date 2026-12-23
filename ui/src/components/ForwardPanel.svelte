@@ -7,7 +7,14 @@
   import { api } from "../lib/api";
   import { library } from "../lib/stores/library.svelte";
   import { isApiError, toastError } from "../lib/stores/toasts.svelte";
-  import { newForward, num, toRule, validate } from "../lib/validate";
+  import {
+    isKnown,
+    newForward,
+    num,
+    toRule,
+    validate,
+    type KnownRule,
+  } from "../lib/validate";
   import Icon from "./ui/Icon.svelte";
 
   // Anchored above the status bar by the parent; closes itself on a failed start.
@@ -17,11 +24,11 @@
     onclose,
   }: { pane: PaneState; open?: boolean; onclose: () => void } = $props();
 
-  type Row = { rule: ForwardRule; id?: number; state: ForwardState };
+  type Row = { rule: KnownRule; id?: number; state: ForwardState };
   const STOPPED: ForwardState = { type: "Stopped" };
 
   // auto_start is a saved-connection setting: it does not tell tunnels apart.
-  const key = (r: ForwardRule) =>
+  const key = (r: KnownRule) =>
     [
       r.type,
       r.type !== "Remote" ? r.bind_host : "",
@@ -35,10 +42,12 @@
   const rows = $derived.by(() => {
     const known: Record<string, Row> = {};
     for (const [id, f] of Object.entries(pane.forwards))
-      known[key(f.rule)] = { rule: f.rule, id: Number(id), state: f.state };
-    const saved =
+      if (isKnown(f.rule))
+        known[key(f.rule)] = { rule: f.rule, id: Number(id), state: f.state };
+    const saved = (
       library.connections.find((c) => c.id === pane.connectionId)?.forwards ??
-      [];
+      []
+    ).filter(isKnown);
     const savedKeys = saved.map(key);
     return [
       ...saved.map((rule): Row => known[key(rule)] ?? { rule, state: STOPPED }),
@@ -47,7 +56,7 @@
         .map(([, row]) => row),
     ];
   });
-  const label = (r: ForwardRule) =>
+  const label = (r: KnownRule) =>
     r.type === "Local"
       ? `L ${r.bind_host}:${r.bind_port} → ${r.dest_host}:${r.dest_port}`
       : r.type === "Remote"

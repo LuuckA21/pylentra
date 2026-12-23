@@ -67,7 +67,8 @@ fn keep_table(ours: Table, base: &Table, raw: &Table) -> Table {
 type Pick<'a> = dyn Fn(usize, &Value, &[bool]) -> Option<usize> + 'a;
 
 // shortcut: without an `id`, a rule replaced by another of the same type in one save may
-// inherit the old one's unknown keys; only an identity in the file could tell them apart.
+// inherit the old one's unknown keys, and an edited rule may lose its own when a removed one
+// is equally close; only an identity in the file could tell them apart.
 
 fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
     let same_len = ours.len() == base.len();

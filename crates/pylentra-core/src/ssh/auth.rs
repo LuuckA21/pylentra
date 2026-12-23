@@ -90,6 +90,7 @@ pub(crate) async fn authenticate<H: Handler>(
         AuthMethod::Key { path, .. } => key(handle, conn, &expand_home(path), ctx).await,
         AuthMethod::Agent => agent(handle, &conn.username, ctx.opts, &mut vec![]).await,
         AuthMethod::Auto => auto(handle, conn, ctx).await,
+        AuthMethod::Unknown => Err(CoreError::NeedsNewer),
     }
 }
 

@@ -54,6 +54,8 @@ pub enum CoreError {
     UnsupportedVersion { found: u32 },
     #[error("configuration is read-only")]
     ReadOnly,
+    #[error("requires a newer version")]
+    NeedsNewer,
     #[error("SFTP is not available on this server")]
     SftpUnavailable,
     // `path` goes to the UI params only, never to logs.
@@ -149,6 +151,7 @@ impl CoreError {
             Self::JumpTooDeep => "config.jump_too_deep",
             Self::UnsupportedVersion { .. } => "config.unsupported_version",
             Self::ReadOnly => "config.read_only",
+            Self::NeedsNewer => "config.needs_newer",
             Self::SftpUnavailable => "sftp.unavailable",
             Self::SftpPermissionDenied { .. } => "sftp.permission_denied",
             Self::SftpLimit { .. } => "sftp.limit",
@@ -200,6 +203,7 @@ impl CoreError {
             | Self::JumpCycle
             | Self::JumpTooDeep
             | Self::ReadOnly
+            | Self::NeedsNewer
             | Self::SftpUnavailable
             | Self::Cancelled => vec![],
         };

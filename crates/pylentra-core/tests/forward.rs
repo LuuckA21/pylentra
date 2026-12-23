@@ -88,6 +88,27 @@ async fn open_ready(env: &Env, forwards: Vec<ForwardRule>) -> (SessionId, Arc<Co
     (id, sink)
 }
 
+#[tokio::test]
+async fn an_unknown_rule_fails_to_start() {
+    let env = env().await;
+    let (id, sink) = open_ready(&env, vec![]).await;
+    let err = env
+        .mgr
+        .forward_start(id, ForwardRule::Unknown)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "config.needs_newer");
+    sink.wait_event(
+        |e| {
+            matches!(e, SessionEvent::Forward { state: ForwardState::Failed { error }, .. }
+                if error.code == "config.needs_newer")
+        },
+        T,
+    )
+    .await;
+    env.mgr.close(id).await.unwrap();
+}
+
 /// Stored rules must name a port: a free one, as of now.
 fn free_port() -> u16 {
     std::net::TcpListener::bind(("127.0.0.1", 0))
