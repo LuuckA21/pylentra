@@ -6,11 +6,12 @@
   import type { TagColor } from "../lib/bindings/TagColor";
   import { colorOf } from "../lib/appearance";
   import { t } from "../lib/i18n";
-  import { menuKeydown } from "../lib/menu";
+  import { menuItems, menuKeydown } from "../lib/menu";
   import { modal } from "../lib/modal";
   import { getPref, setPref } from "../lib/prefs";
   import { byName, matches } from "../lib/search";
   import { fromOtherModal, shortcutFor } from "../lib/shortcuts";
+  import { needsNewer } from "../lib/validate";
   import {
     deleteConnection,
     deleteGroup,
@@ -158,9 +159,10 @@
     }
   }
 
-  function open(id: string) {
+  function open(conn: Connection) {
+    if (needsNewer(conn)) return;
     expanded = false;
-    onopen(id);
+    onopen(conn.id);
   }
 
   const rows = () => [
@@ -177,7 +179,7 @@
     const row = e.currentTarget as HTMLElement;
     if (e.key === "Enter") {
       e.preventDefault();
-      open(conn.id);
+      open(conn);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       moveFocus(row, e.key === "ArrowDown" ? 1 : -1);
@@ -203,11 +205,10 @@
     if (refocus && lastRow?.isConnected) lastRow.focus();
   }
 
-  // Focus the first item whenever the menu opens or switches to the group list;
+  // Focus the first enabled item whenever the menu opens or switches to the group list;
   // the mode switch replaces the focused button, so `mode` must be read here.
   $effect(() => {
-    if (menu && menu.mode)
-      menuEl?.querySelector<HTMLElement>("button")?.focus();
+    if (menu && menu.mode && menuEl) menuItems(menuEl)[0]?.focus();
   });
 
   async function run(op: Promise<unknown>) {
@@ -363,13 +364,20 @@
       </button>
       <div class="slim-list">
         {#each [...library.connections].sort(byName) as conn (conn.id)}
+          {@const newer = needsNewer(conn)
+            ? ` (${t("compat.needsNewer")})`
+            : ""}
           <button
             type="button"
             class="slim-item"
             aria-label={conn.name +
-              (openConnectionIds.has(conn.id) ? ` (${t("sidebar.open")})` : "")}
-            title={conn.name}
-            onclick={() => open(conn.id)}
+              (openConnectionIds.has(conn.id)
+                ? ` (${t("sidebar.open")})`
+                : "") +
+              newer}
+            title={conn.name + newer}
+            aria-disabled={newer ? "true" : undefined}
+            onclick={() => open(conn)}
           >
             <Avatar
               name={conn.name}
@@ -502,7 +510,7 @@
                     data-row
                     class:selected={current === conn.id}
                     onfocus={() => (current = conn.id)}
-                    ondblclick={() => open(conn.id)}
+                    ondblclick={() => open(conn)}
                     onkeydown={(e) => onrowkeydown(e, conn)}
                     oncontextmenu={(e) => {
                       e.preventDefault();
@@ -523,6 +531,11 @@
                       >
                     {/if}
                     <span class="host">{conn.username}@{conn.host}</span>
+                    {#if needsNewer(conn)}
+                      <span class="newer"
+                        ><Pill>{t("compat.needsNewer")}</Pill></span
+                      >
+                    {/if}
                     {#if openConnectionIds.has(conn.id)}
                       <span class="live"
                         ><span aria-hidden="true">●</span>
@@ -606,9 +619,12 @@
     {:else if m.conn}
       {@const c = m.conn}
       {#if m.mode === "main"}
+        {@const newer = needsNewer(c)}
         <button
           type="button"
           role="menuitem"
+          disabled={newer}
+          title={newer ? t("compat.needsNewer") : undefined}
           onclick={() => {
             // `c` derives from `menu`: read it before closing the menu nulls it.
             onedit(c);
@@ -617,7 +633,13 @@
         >
           {t("menu.edit")}
         </button>
-        <button type="button" role="menuitem" onclick={() => duplicate(c)}>
+        <button
+          type="button"
+          role="menuitem"
+          disabled={newer}
+          title={newer ? t("compat.needsNewer") : undefined}
+          onclick={() => duplicate(c)}
+        >
           {t("menu.duplicate")}
         </button>
         <button type="button" role="menuitem" onclick={() => (m.mode = "move")}>
@@ -954,6 +976,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .newer {
+    grid-column: 2 / -1;
+    justify-self: start;
   }
   .live {
     grid-column: 3;

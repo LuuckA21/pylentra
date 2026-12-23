@@ -23,7 +23,10 @@ export async function exportLibrary(): Promise<void> {
   try {
     const done = await api.libraryExport(localTime());
     if (!done) return;
-    toast(t("library.exported", { path: done.path }), "success");
+    let message = t("library.exported", { path: done.path });
+    if (done.left_out)
+      message += ` — ${t("library.exportLeftOut", { n: done.left_out })}`;
+    toast(message, "success");
     if (!done.snippets) toast(t("library.exportedNoSnippets"), "warning");
   } catch (e) {
     toastError(e);

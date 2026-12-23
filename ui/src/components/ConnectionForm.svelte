@@ -11,6 +11,7 @@
   import { isApiError, toast, toastError } from "../lib/stores/toasts.svelte";
   import {
     isKnown,
+    needsNewer,
     newForward,
     num,
     toRule,
@@ -55,16 +56,14 @@
   let password = $state("");
   let passphrase = $state("");
   let jumpVia = $state(initial?.jump_via ?? "");
-  let forwards = $state<ForwardDraft[]>(
-    (initial?.forwards ?? []).filter(isKnown).map((r) => ({
-      bind_host: "",
-      dest_host: "",
-      dest_port: null,
-      ...r,
-    })),
+  // null: a rule this version does not know. Not editable, and saved in place.
+  let forwards = $state<(ForwardDraft | null)[]>(
+    (initial?.forwards ?? []).map((r) =>
+      isKnown(r)
+        ? { bind_host: "", dest_host: "", dest_port: null, ...r }
+        : null,
+    ),
   );
-  // Not editable here, but saving must not drop them.
-  const unknownForwards = (initial?.forwards ?? []).filter((r) => !isKnown(r));
   let errors = $state<Record<string, string>>({});
   let saving = $state(false);
   let formEl: HTMLFormElement | undefined = $state();
@@ -73,8 +72,13 @@
   const previewColor = $derived(
     colorOf({ color: color ?? undefined, group_id: groupId || null }, groups),
   );
+  // The one already set stays listed, so the select does not go blank.
   const jumpHosts = $derived(
-    library.connections.filter((c) => c.id !== id).sort(byName),
+    library.connections
+      .filter(
+        (c) => c.id !== id && (!needsNewer(c) || c.id === initial?.jump_via),
+      )
+      .sort(byName),
   );
 
   const eid = (field: string) => `err-${field.replace(/\W+/g, "_")}`;
@@ -112,7 +116,7 @@
       ...(color && { color }),
       ...(icon && { icon }),
       ...(notes.trim() && { notes }),
-      forwards: [...forwards.map(toRule), ...unknownForwards],
+      forwards: forwards.map((r) => (r ? toRule(r) : { type: "Unknown" })),
     };
   }
 
@@ -369,61 +373,66 @@
           <p class="hint">{t("form.noForwards")}</p>
         {/if}
         {#each forwards as r, i (i)}
-          {@const p = `forwards[${i}]`}
-          <fieldset class="forward">
-            <legend
-              >{r.type === "Dynamic"
-                ? t("form.dynamic", {
-                    n: i + 1,
-                    bind: `${r.bind_host}:${r.bind_port ?? ""}`,
-                  })
-                : t(r.type === "Local" ? "form.local" : "form.remote", {
-                    n: i + 1,
-                  })}</legend
-            >
-            {#if r.type !== "Remote"}
+          {#if r}
+            {@const p = `forwards[${i}]`}
+            <fieldset class="forward">
+              <legend
+                >{r.type === "Dynamic"
+                  ? t("form.dynamic", {
+                      n: i + 1,
+                      bind: `${r.bind_host}:${r.bind_port ?? ""}`,
+                    })
+                  : t(r.type === "Local" ? "form.local" : "form.remote", {
+                      n: i + 1,
+                    })}</legend
+              >
+              {#if r.type !== "Remote"}
+                {@render input(
+                  t("form.bindHost"),
+                  `${p}.bind_host`,
+                  r.bind_host,
+                  (v) => (r.bind_host = v),
+                )}
+              {/if}
               {@render input(
-                t("form.bindHost"),
-                `${p}.bind_host`,
-                r.bind_host,
-                (v) => (r.bind_host = v),
-              )}
-            {/if}
-            {@render input(
-              t("form.bindPort"),
-              `${p}.bind_port`,
-              r.bind_port,
-              (v) => (r.bind_port = num(v)),
-              { type: "number" },
-            )}
-            {#if r.type !== "Dynamic"}
-              {@render input(
-                t("form.destHost"),
-                `${p}.dest_host`,
-                r.dest_host,
-                (v) => (r.dest_host = v),
-              )}
-              {@render input(
-                t("form.destPort"),
-                `${p}.dest_port`,
-                r.dest_port,
-                (v) => (r.dest_port = num(v)),
+                t("form.bindPort"),
+                `${p}.bind_port`,
+                r.bind_port,
+                (v) => (r.bind_port = num(v)),
                 { type: "number" },
               )}
-            {/if}
-            {@render check(
-              t("form.autoStart"),
-              r.auto_start,
-              (v) => (r.auto_start = v),
-            )}
-            <button
-              type="button"
-              class="danger"
-              onclick={() => forwards.splice(i, 1)}
-            >
-              {t("common.remove")}
-            </button>
-          </fieldset>
+              {#if r.type !== "Dynamic"}
+                {@render input(
+                  t("form.destHost"),
+                  `${p}.dest_host`,
+                  r.dest_host,
+                  (v) => (r.dest_host = v),
+                )}
+                {@render input(
+                  t("form.destPort"),
+                  `${p}.dest_port`,
+                  r.dest_port,
+                  (v) => (r.dest_port = num(v)),
+                  { type: "number" },
+                )}
+              {/if}
+              {@render check(
+                t("form.autoStart"),
+                r.auto_start,
+                (v) => (r.auto_start = v),
+              )}
+              <button
+                type="button"
+                class="danger"
+                onclick={() => forwards.splice(i, 1)}
+              >
+                {t("common.remove")}
+              </button>
+            </fieldset>
+          {:else}
+            <!-- No remove button: the core cannot tell two unknown rules apart, so dropping one would lose another's data. -->
+            <p class="hint">{t("compat.needsNewer")}</p>
+          {/if}
         {/each}
         <div class="actions">
           <button type="button" onclick={() => addForward("Local")}

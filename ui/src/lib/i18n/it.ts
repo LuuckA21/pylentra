@@ -59,6 +59,7 @@ export const it: Record<MessageKey, string> = {
   "icon.cloud": "Cloud",
   "icon.container": "Container",
   "icon.terminal": "Terminale",
+  "compat.needsNewer": "Richiede una versione più recente di Pylentra",
   "menu.edit": "Modifica",
   "menu.duplicate": "Duplica",
   "menu.move": "Sposta in gruppo",
@@ -322,6 +323,10 @@ export const it: Record<MessageKey, string> = {
   "library.networkKey":
     "chiave su un percorso di rete, letta alla connessione: {path}",
   "library.forwards": "inoltri, non avviati automaticamente: {list}",
+  "library.forwardsLeftOut":
+    "{n} port forward richiedono una versione più recente e vengono esclusi",
+  "library.exportLeftOut":
+    "{n} elementi che richiedono una versione più recente sono stati esclusi.",
   "library.summary":
     "Gruppi nel file: {new} nuovi, {reused} già presenti. Snippet: {global} globali nuovi, {perConnection} legati alle connessioni.",
   "library.importN": "Importa ({n})",

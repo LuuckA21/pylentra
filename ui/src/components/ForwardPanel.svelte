@@ -16,6 +16,7 @@
     type KnownRule,
   } from "../lib/validate";
   import Icon from "./ui/Icon.svelte";
+  import Pill from "./ui/Pill.svelte";
 
   // Anchored above the status bar by the parent; closes itself on a failed start.
   let {
@@ -24,7 +25,7 @@
     onclose,
   }: { pane: PaneState; open?: boolean; onclose: () => void } = $props();
 
-  type Row = { rule: KnownRule; id?: number; state: ForwardState };
+  type Row = { rule: ForwardRule; id?: number; state: ForwardState };
   const STOPPED: ForwardState = { type: "Stopped" };
 
   // auto_start is a saved-connection setting: it does not tell tunnels apart.
@@ -44,13 +45,15 @@
     for (const [id, f] of Object.entries(pane.forwards))
       if (isKnown(f.rule))
         known[key(f.rule)] = { rule: f.rule, id: Number(id), state: f.state };
-    const saved = (
+    const saved =
       library.connections.find((c) => c.id === pane.connectionId)?.forwards ??
-      []
-    ).filter(isKnown);
-    const savedKeys = saved.map(key);
+      [];
+    const savedKeys = saved.filter(isKnown).map(key);
     return [
-      ...saved.map((rule): Row => known[key(rule)] ?? { rule, state: STOPPED }),
+      ...saved.map(
+        (rule): Row =>
+          (isKnown(rule) && known[key(rule)]) || { rule, state: STOPPED },
+      ),
       ...Object.entries(known)
         .filter(([k]) => !savedKeys.includes(k))
         .map(([, row]) => row),
@@ -216,30 +219,38 @@
     <ul>
       {#each rows as row, i (i)}
         <li>
-          <code>{label(row.rule)}</code>
-          <span
-            class="state"
-            class:ok={row.state.type === "Active"}
-            class:bad={row.state.type === "Failed"}
-          >
-            {#if row.state.type === "Active"}
-              {t("fwd.active", { port: row.state.bound_port })}
-            {:else if row.state.type === "Failed"}
-              {errorMessage(row.state.error)}
-            {:else}
-              {t("fwd.stopped")}
+          {#if !isKnown(row.rule)}
+            <Pill>{t("compat.needsNewer")}</Pill>
+          {:else}
+            <code>{label(row.rule)}</code>
+            <span
+              class="state"
+              class:ok={row.state.type === "Active"}
+              class:bad={row.state.type === "Failed"}
+            >
+              {#if row.state.type === "Active"}
+                {t("fwd.active", { port: row.state.bound_port })}
+              {:else if row.state.type === "Failed"}
+                {errorMessage(row.state.error)}
+              {:else}
+                {t("fwd.stopped")}
+              {/if}
+            </span>
+            <button
+              type="button"
+              disabled={!usable}
+              onclick={() => toggle(row)}
+            >
+              {t(row.state.type === "Active" ? "fwd.stop" : "fwd.start")}
+            </button>
+            {#if row.rule.type === "Dynamic" && row.state.type === "Active"}
+              <p class="muted hint">
+                {t("fwd.dynamicHint", {
+                  host: proxyHost(row.rule.bind_host),
+                  port: row.state.bound_port,
+                })}
+              </p>
             {/if}
-          </span>
-          <button type="button" disabled={!usable} onclick={() => toggle(row)}>
-            {t(row.state.type === "Active" ? "fwd.stop" : "fwd.start")}
-          </button>
-          {#if row.rule.type === "Dynamic" && row.state.type === "Active"}
-            <p class="muted hint">
-              {t("fwd.dynamicHint", {
-                host: proxyHost(row.rule.bind_host),
-                port: row.state.bound_port,
-              })}
-            </p>
           {/if}
         </li>
       {/each}

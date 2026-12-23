@@ -560,3 +560,57 @@ test("search also looks in notes", async () => {
   expect(rows).toHaveLength(1);
   expect(rows[0].textContent).toContain("web");
 });
+
+const newer: Connection = {
+  ...conn("n", "newer", "newer.example.com"),
+  auth: { type: "Unknown" },
+};
+const LABEL = "Requires a newer version of Pylentra";
+
+function setupNewer() {
+  library.connections = [newer];
+  return setup();
+}
+const newerRow = () => screen.getByRole("option", { name: /newer/ });
+
+test("a connection that needs a newer version says so and does not open", async () => {
+  const { onopen } = setupNewer();
+  expect(screen.getByRole("option", { name: new RegExp(LABEL) })).toBeTruthy();
+  await fireEvent.dblClick(newerRow());
+  await fireEvent.keyDown(newerRow(), { key: "Enter" });
+  expect(onopen).not.toHaveBeenCalled();
+});
+
+test("its menu cannot edit or duplicate, but moves and deletes", async () => {
+  // The reload after a move must still hold it.
+  vi.mocked(api.libraryGet).mockResolvedValue({
+    version: 1,
+    groups: [],
+    connections: [newer],
+  });
+  setupNewer();
+  await fireEvent.contextMenu(newerRow());
+  for (const name of ["Edit", "Duplicate"]) {
+    const item = screen.getByRole("menuitem", { name }) as HTMLButtonElement;
+    expect(item.disabled).toBe(true);
+    expect(item.title).toBe(LABEL);
+  }
+  // The keyboard starts on an item it can use.
+  const move = screen.getByRole("menuitem", { name: "Move to group" });
+  expect(document.activeElement).toBe(move);
+  await fireEvent.click(move);
+  await fireEvent.click(screen.getByRole("menuitem", { name: "No group" }));
+  expect(api.connectionSave).toHaveBeenCalledOnce();
+  await fireEvent.contextMenu(newerRow());
+  await fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+  expect(await screen.findByRole("alertdialog")).toBeTruthy();
+});
+
+test("the narrow rail does not open it either", async () => {
+  localStorage.setItem("pylentra.sidebar.collapsed", "true");
+  const { onopen } = setupNewer();
+  const item = screen.getByRole("button", { name: `newer (${LABEL})` });
+  expect(item.getAttribute("aria-disabled")).toBe("true");
+  await fireEvent.click(item);
+  expect(onopen).not.toHaveBeenCalled();
+});

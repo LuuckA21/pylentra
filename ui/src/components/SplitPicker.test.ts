@@ -17,6 +17,7 @@ beforeEach(() => {
       host: "web.example.com",
       port: 22,
       username: "luca",
+      auth: { type: "Agent" },
     } as Connection,
   ];
 });

@@ -57,6 +57,7 @@ export const en = {
   "icon.cloud": "Cloud",
   "icon.container": "Container",
   "icon.terminal": "Terminal",
+  "compat.needsNewer": "Requires a newer version of Pylentra",
   "menu.edit": "Edit",
   "menu.duplicate": "Duplicate",
   "menu.move": "Move to group",
@@ -317,6 +318,9 @@ export const en = {
   "library.jumpDropped": "will have no jump host ({name} not imported)",
   "library.networkKey": "key on a network path, read when connecting: {path}",
   "library.forwards": "forwards, not started automatically: {list}",
+  "library.forwardsLeftOut":
+    "{n} port forwards need a newer version and are left out",
+  "library.exportLeftOut": "{n} items that need a newer version were left out.",
   "library.summary":
     "Groups in the file: {new} new, {reused} already present. Snippets: {global} new global, {perConnection} tied to connections.",
   "library.importN": "Import ({n})",

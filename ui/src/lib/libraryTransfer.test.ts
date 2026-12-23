@@ -173,3 +173,18 @@ test("jumpText words the jump host note from the selection", () => {
     jumpText(row({ name: "old", in_file: null, existing: true }), new Set()),
   ).toBe("via old (already present)");
 });
+
+test("export says how many items were left out", async () => {
+  vi.mocked(api.libraryExport).mockResolvedValue({
+    path: "/x/a.toml",
+    snippets: true,
+    left_out: 2,
+  });
+  await exportLibrary();
+  expect(messages()).toEqual([
+    [
+      "success",
+      "Library exported to /x/a.toml — 2 items that need a newer version were left out.",
+    ],
+  ]);
+});

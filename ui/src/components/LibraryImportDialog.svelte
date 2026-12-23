@@ -14,10 +14,12 @@
   let { pick, onclose }: { pick: ImportPick; onclose: () => void } = $props();
 
   const p = $derived(pick.preview);
-  // Duplicates start unchecked; the rest of the file is imported by default.
+  // Duplicates start unchecked, rows that need a newer version cannot be ticked; the rest of the file is imported by default.
   // svelte-ignore state_referenced_locally
   const selected = new SvelteSet(
-    pick.preview.rows.filter((r) => !r.duplicate).map((r) => r.id),
+    pick.preview.rows
+      .filter((r) => !r.duplicate && !r.needs_newer)
+      .map((r) => r.id),
   );
   let busy = $state(false);
   let error = $state("");
@@ -74,12 +76,14 @@
           ...(jump ? [`n-${r.id}-jump`] : []),
           ...(r.network_key ? [`n-${r.id}-net`] : []),
           ...(r.forwards.length ? [`n-${r.id}-fwd`] : []),
+          ...(r.forwards_left_out ? [`n-${r.id}-left`] : []),
         ]}
         <li>
           <label class="row">
             <input
               type="checkbox"
               checked={selected.has(r.id)}
+              disabled={r.needs_newer}
               aria-describedby={noteIds.join(" ") || undefined}
               onchange={() => toggle(r.id)}
             />
@@ -93,6 +97,7 @@
               </span>
             </span>
             {#if r.duplicate}<Pill>{t("library.duplicate")}</Pill>{/if}
+            {#if r.needs_newer}<Pill>{t("compat.needsNewer")}</Pill>{/if}
           </label>
           {#if r.missing_key}
             <p class="note error" id="n-{r.id}-key">
@@ -110,6 +115,11 @@
           {#if r.forwards.length}
             <p class="note" id="n-{r.id}-fwd">
               {t("library.forwards", { list: r.forwards.join(", ") })}
+            </p>
+          {/if}
+          {#if r.forwards_left_out}
+            <p class="note" id="n-{r.id}-left">
+              {t("library.forwardsLeftOut", { n: r.forwards_left_out })}
             </p>
           {/if}
         </li>

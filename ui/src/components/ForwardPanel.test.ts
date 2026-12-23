@@ -281,3 +281,18 @@ test.each([
     ),
   ).toBeTruthy();
 });
+
+test("unknown forwards are listed with the label and no start button", () => {
+  library.connections = [
+    {
+      id: "c1",
+      forwards: [{ type: "Unknown" }, { type: "Unknown" }, local],
+    } as unknown as Connection,
+  ];
+  render(ForwardPanel, { pane: pane({}), open: true, onclose });
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(
+    screen.getAllByText("Requires a newer version of Pylentra"),
+  ).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "Start" })).toHaveLength(1);
+});

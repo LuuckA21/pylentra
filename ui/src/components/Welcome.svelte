@@ -4,7 +4,9 @@
   import { t } from "../lib/i18n";
   import { recentIds } from "../lib/recent";
   import { library } from "../lib/stores/library.svelte";
+  import { needsNewer } from "../lib/validate";
   import Avatar from "./ui/Avatar.svelte";
+  import Pill from "./ui/Pill.svelte";
 
   let { onopen, quick }: { onopen: (id: string) => void; quick?: Snippet } =
     $props();
@@ -23,14 +25,20 @@
     <h2>{t("welcome.recent")}</h2>
     <ul>
       {#each recent as c (c.id)}
+        {@const newer = needsNewer(c)}
         <li>
-          <button type="button" onclick={() => onopen(c.id)}>
+          <button
+            type="button"
+            aria-disabled={newer ? "true" : undefined}
+            onclick={() => newer || onopen(c.id)}
+          >
             <Avatar
               name={c.name}
               icon={c.icon}
               color={colorOf(c, library.groups)}
             />
             <span class="name">{c.name}</span>
+            {#if newer}<Pill>{t("compat.needsNewer")}</Pill>{/if}
             <span class="addr">{c.username}@{c.host}</span>
           </button>
         </li>

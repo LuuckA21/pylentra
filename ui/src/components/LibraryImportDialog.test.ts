@@ -258,3 +258,30 @@ test("lists a row's forwards and network key, described from its checkbox", asyn
   expect(box("bastion").getAttribute("aria-describedby")).toContain(note.id);
   expect(screen.getByText(/key on a network path.*\/\/h\/s\/id/)).toBeTruthy();
 });
+
+test("a row that needs a newer version is unticked, disabled and labelled", async () => {
+  const rows = pick.preview.rows.map((r) =>
+    r.id === "a"
+      ? { ...r, needs_newer: true }
+      : r.id === "b"
+        ? { ...r, forwards_left_out: 1 }
+        : r,
+  );
+  render(LibraryImportDialog, {
+    pick: { ...pick, preview: { ...pick.preview, rows } },
+    onclose: vi.fn(),
+  });
+  const app = box("app") as HTMLInputElement;
+  expect([app.checked, app.disabled]).toEqual([false, true]);
+  expect(app.labels![0].textContent).toContain(
+    "Requires a newer version of Pylentra",
+  );
+  const note = document.getElementById(
+    box("bastion").getAttribute("aria-describedby")!,
+  );
+  expect(note?.textContent?.trim()).toBe(
+    "1 port forwards need a newer version and are left out",
+  );
+  await fireEvent.click(importBtn(1));
+  expect(api.libraryImport).toHaveBeenCalledWith(["b"]);
+});

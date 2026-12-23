@@ -237,11 +237,13 @@ pub fn preview(
         .filter(|n| library.groups.iter().any(|g| g.name == **n))
         .count();
     let global = file.snippets.iter().filter(|s| s.connection_id.is_none());
-    // Snippets of a connection missing from the file are never imported.
-    let per_connection = file
-        .snippets
-        .iter()
-        .filter(|s| s.connection_id.and_then(in_file).is_some());
+    // Snippets of a connection missing from the file, or needing a newer
+    // version, are never imported.
+    let per_connection = file.snippets.iter().filter(|s| {
+        s.connection_id
+            .and_then(in_file)
+            .is_some_and(|c| c.auth != AuthMethod::Unknown)
+    });
     ImportPreview {
         rows,
         groups_new: count(names.len() - reused),
@@ -629,6 +631,14 @@ mod tests {
         let p = preview(&f, &lib(vec![group("A")], vec![]), |_| true);
         assert_eq!((p.groups_new, p.groups_reused), (1, 1));
         assert_eq!((p.snippets_global, p.snippets_per_connection), (2, 1));
+    }
+
+    #[test]
+    fn preview_skips_snippets_of_connections_that_need_newer() {
+        let c = conn("c", AuthMethod::Unknown);
+        let f = file(vec![], vec![c.clone()], vec![snippet("on c", Some(c.id))]);
+        let p = preview(&f, &lib(vec![], vec![]), |_| true);
+        assert_eq!(p.snippets_per_connection, 0);
     }
 
     #[test]
