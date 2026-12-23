@@ -1,5 +1,6 @@
 use crate::error::CoreError;
-use crate::model::{Connection, Group, MAX_JUMP_DEPTH, Settings, Warning, lenient_extra};
+use crate::keep::merged;
+use crate::model::{AuthMethod, Connection, ForwardRule, Group, MAX_JUMP_DEPTH, Settings, Warning};
 use crate::secrets::{SecretKind, SecretStore};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -11,7 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ts_rs::TS;
 use uuid::Uuid;
 
-pub const CONNECTIONS_VERSION: u32 = 3;
+/// Within 1.x only add optional fields or new `type` values, never raise the number: an
+/// older version opens a higher one read-only.
+pub const CONNECTIONS_VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
@@ -21,9 +24,6 @@ pub struct Library {
     pub groups: Vec<Group>,
     #[serde(default)]
     pub connections: Vec<Connection>,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
 impl Default for Library {
@@ -32,7 +32,6 @@ impl Default for Library {
             version: CONNECTIONS_VERSION,
             groups: vec![],
             connections: vec![],
-            extra: toml::Table::new(),
         }
     }
 }
@@ -113,8 +112,10 @@ pub(crate) fn quarantine(path: &Path) -> Result<PathBuf, CoreError> {
     Ok(backup)
 }
 
-fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
-    toml::from_str(std::str::from_utf8(bytes).ok()?).ok()
+/// The file as `T` and as the raw table that a save keeps unknown data from.
+fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<(T, toml::Table)> {
+    let raw: toml::Table = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
+    Some((raw.clone().try_into().ok()?, raw))
 }
 
 #[derive(Deserialize)]
@@ -125,34 +126,35 @@ struct VersionOnly {
 /// Reads a file with a `version` key. Missing: the default. Unreadable: moved
 /// aside, then the default. Newer than `current`: what can be read, with
 /// `true` for read-only, so a format we do not know is never written.
+/// The raw table is empty when the default comes back.
 pub(crate) fn load_versioned<T: serde::de::DeserializeOwned + Default>(
     path: &Path,
     current: u32,
-) -> Result<(T, LoadOutcome, bool), CoreError> {
+) -> Result<(T, LoadOutcome, bool, toml::Table), CoreError> {
+    let default = |outcome, read_only| (T::default(), outcome, read_only, toml::Table::new());
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((T::default(), LoadOutcome::CreatedEmpty, false));
+            return Ok(default(LoadOutcome::CreatedEmpty, false));
         }
         Err(e) => return Err(e.into()),
     };
     let parsed = match parse::<VersionOnly>(&bytes) {
-        Some(VersionOnly { version }) if version > current => {
+        Some((VersionOnly { version }, _)) if version > current => {
             let found = LoadOutcome::ReadOnlyNewerVersion { found: version };
-            return Ok((parse(&bytes).unwrap_or_default(), found, true));
+            return Ok(match parse(&bytes) {
+                Some((v, raw)) => (v, found, true, raw),
+                None => default(found, true),
+            });
         }
         Some(_) => parse(&bytes),
         None => None,
     };
     Ok(match parsed {
-        Some(v) => (v, LoadOutcome::Ok, false),
+        Some((v, raw)) => (v, LoadOutcome::Ok, false, raw),
         None => {
             let backup = quarantine(path)?;
-            (
-                T::default(),
-                LoadOutcome::RecoveredFromCorrupt { backup },
-                false,
-            )
+            default(LoadOutcome::RecoveredFromCorrupt { backup }, false)
         }
     })
 }
@@ -160,16 +162,18 @@ pub(crate) fn load_versioned<T: serde::de::DeserializeOwned + Default>(
 pub struct ConnectionStore {
     path: PathBuf,
     library: Library,
+    raw: toml::Table,
     read_only: bool,
 }
 
 impl ConnectionStore {
     pub fn load(path: PathBuf) -> Result<(Self, LoadOutcome), CoreError> {
-        let (library, outcome, read_only) = load_versioned(&path, CONNECTIONS_VERSION)?;
+        let (library, outcome, read_only, raw) = load_versioned(&path, CONNECTIONS_VERSION)?;
         Ok((
             Self {
                 path,
                 library,
+                raw,
                 read_only,
             },
             outcome,
@@ -201,10 +205,12 @@ impl ConnectionStore {
     fn commit(&mut self, mut candidate: Library) -> Result<(), CoreError> {
         self.writable()?;
         candidate.version = CONNECTIONS_VERSION;
-        let text = toml::to_string_pretty(&candidate)
-            .map_err(|e| CoreError::invalid("library", e.to_string()))?;
+        let invalid = |e: toml::ser::Error| CoreError::invalid("library", e.to_string());
+        let raw = merged(&candidate, &self.library, &self.raw).map_err(invalid)?;
+        let text = toml::to_string_pretty(&raw).map_err(invalid)?;
         atomic_write(&self.path, &text)?;
         self.library = candidate;
+        self.raw = raw;
         Ok(())
     }
 
@@ -225,20 +231,24 @@ impl ConnectionStore {
         if c.notes.as_deref().is_some_and(|n| n.trim().is_empty()) {
             c.notes = None;
         }
+        // A saved connection keeps its unknown parts, but gains none.
+        let unknown = |c: &Connection| c.forwards.iter().filter(|f| !f.is_known()).count();
+        match self.library.connections.iter().find(|x| x.id == c.id) {
+            Some(old) => {
+                if (c.auth == AuthMethod::Unknown && old.auth != AuthMethod::Unknown)
+                    || unknown(&c) > unknown(old)
+                {
+                    return Err(CoreError::NeedsNewer);
+                }
+            }
+            None => strip_unknown(&mut c)?,
+        }
         let warnings = c.validate()?;
         let mut candidate = self.library.clone();
         let id = c.id;
-        // The store owns `extra`: the UI sends back what it received (move,
-        // duplicate) or builds a connection from scratch; neither is the file's.
         match candidate.connections.iter_mut().find(|x| x.id == id) {
-            Some(slot) => {
-                c.extra = std::mem::take(&mut slot.extra);
-                *slot = c;
-            }
-            None => {
-                c.extra = toml::Table::new();
-                candidate.connections.push(c);
-            }
+            Some(slot) => *slot = c,
+            None => candidate.connections.push(c),
         }
         // Only chains through the edited connection can have changed; a broken
         // chain elsewhere (hand-edited file) must not block this edit.
@@ -283,12 +293,11 @@ impl ConnectionStore {
         }
         let mut candidate = self.library.clone();
         let mut known: HashSet<Uuid> = candidate.groups.iter().map(|g| g.id).collect();
-        for mut g in groups {
+        for g in groups {
             g.validate()?;
             if !known.insert(g.id) {
                 return Err(CoreError::invalid("id", "already exists"));
             }
-            g.extra = toml::Table::new();
             candidate.groups.push(g);
         }
         if conns
@@ -331,19 +340,13 @@ impl ConnectionStore {
         Ok(())
     }
 
-    pub fn upsert_group(&mut self, mut g: Group) -> Result<(), CoreError> {
+    pub fn upsert_group(&mut self, g: Group) -> Result<(), CoreError> {
         self.writable()?;
         g.validate()?;
         let mut candidate = self.library.clone();
         match candidate.groups.iter_mut().find(|x| x.id == g.id) {
-            Some(slot) => {
-                g.extra = std::mem::take(&mut slot.extra);
-                *slot = g;
-            }
-            None => {
-                g.extra = toml::Table::new();
-                candidate.groups.push(g);
-            }
+            Some(slot) => *slot = g,
+            None => candidate.groups.push(g),
         }
         self.commit(candidate)
     }
@@ -366,10 +369,24 @@ impl ConnectionStore {
         self.commit(candidate)
     }
 
-    /// `[first hop, ..., target]`.
+    /// `[first hop, ..., target]`, every hop with an auth this version can use.
     pub fn jump_chain(&self, id: Uuid) -> Result<Vec<Connection>, CoreError> {
-        chain_in(&self.library.connections, id)
+        let chain = chain_in(&self.library.connections, id)?;
+        if chain.iter().any(|c| c.auth == AuthMethod::Unknown) {
+            return Err(CoreError::NeedsNewer);
+        }
+        Ok(chain)
     }
+}
+
+/// A new connection has no file table to take unknown data from: an unknown auth is
+/// refused, unknown forwards are left behind.
+pub(crate) fn strip_unknown(c: &mut Connection) -> Result<(), CoreError> {
+    if c.auth == AuthMethod::Unknown {
+        return Err(CoreError::NeedsNewer);
+    }
+    c.forwards.retain(ForwardRule::is_known);
+    Ok(())
 }
 
 /// Validates `conns` and appends them to `candidate`; ids and jump hosts
@@ -380,7 +397,7 @@ fn append_connections(
 ) -> Result<usize, CoreError> {
     let mut seen: HashSet<Uuid> = candidate.connections.iter().map(|x| x.id).collect();
     for c in &mut conns {
-        c.extra = toml::Table::new();
+        strip_unknown(c)?;
         c.validate()?;
         if !seen.insert(c.id) {
             return Err(CoreError::invalid("id", "already exists"));
@@ -438,23 +455,22 @@ fn chain_in(conns: &[Connection], id: Uuid) -> Result<Vec<Connection>, CoreError
 pub struct SettingsStore {
     path: PathBuf,
     settings: Settings,
+    raw: toml::Table,
 }
 
 impl SettingsStore {
     /// Settings are cosmetic, so loading never fails: anything unreadable
     /// falls back to the defaults.
     pub fn load(path: PathBuf) -> (Self, LoadOutcome) {
-        let (settings, outcome) = match fs::read(&path) {
+        let default = |outcome| (Settings::default(), toml::Table::new(), outcome);
+        let (settings, raw, outcome) = match fs::read(&path) {
             Ok(bytes) => match parse::<Settings>(&bytes) {
-                Some(s) => (s, LoadOutcome::Ok),
+                Some((s, raw)) => (s, raw, LoadOutcome::Ok),
                 None => match quarantine(&path) {
-                    Ok(backup) => (
-                        Settings::default(),
-                        LoadOutcome::RecoveredFromCorrupt { backup },
-                    ),
+                    Ok(backup) => default(LoadOutcome::RecoveredFromCorrupt { backup }),
                     Err(e) => {
                         log::warn!("cannot move corrupt settings aside: {e}");
-                        (Settings::default(), LoadOutcome::CreatedEmpty)
+                        default(LoadOutcome::CreatedEmpty)
                     }
                 },
             },
@@ -462,10 +478,17 @@ impl SettingsStore {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     log::warn!("cannot read settings: {e}");
                 }
-                (Settings::default(), LoadOutcome::CreatedEmpty)
+                default(LoadOutcome::CreatedEmpty)
             }
         };
-        (Self { path, settings }, outcome)
+        (
+            Self {
+                path,
+                settings,
+                raw,
+            },
+            outcome,
+        )
     }
 
     pub fn get(&self) -> &Settings {
@@ -474,15 +497,12 @@ impl SettingsStore {
 
     pub fn save(&mut self, s: Settings) -> Result<(), CoreError> {
         s.validate()?;
-        // The store owns `extra`; the UI's copy is ignored.
-        let s = Settings {
-            extra: self.settings.extra.clone(),
-            ..s
-        };
-        let text = toml::to_string_pretty(&s)
-            .map_err(|e| CoreError::invalid("settings", e.to_string()))?;
+        let invalid = |e: toml::ser::Error| CoreError::invalid("settings", e.to_string());
+        let raw = merged(&s, &self.settings, &self.raw).map_err(invalid)?;
+        let text = toml::to_string_pretty(&raw).map_err(invalid)?;
         atomic_write(&self.path, &text)?;
         self.settings = s;
+        self.raw = raw;
         Ok(())
     }
 }
@@ -490,7 +510,7 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AuthMethod, ConnIcon, TagColor, Theme};
+    use crate::model::{AuthMethod, ConnIcon, ForwardRule, TagColor, Theme};
     use crate::secrets::{MemorySecretStore, SecretKind};
     use tempfile::TempDir;
 
@@ -526,7 +546,6 @@ mod tests {
             color: None,
             icon: None,
             notes: None,
-            extra: Default::default(),
         }
     }
 
@@ -554,7 +573,7 @@ mod tests {
     #[test]
     fn missing_file_creates_empty() {
         let (_d, s) = store();
-        assert_eq!(s.library().version, 3);
+        assert_eq!(s.library().version, 4);
         assert!(s.library().groups.is_empty() && s.library().connections.is_empty());
     }
 
@@ -565,7 +584,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: "prod".into(),
             color: None,
-            extra: Default::default(),
         };
         s.upsert_group(g.clone()).unwrap();
         let mut a = conn("a");
@@ -639,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_survives_roundtrip() {
+    fn unknown_fields_survive_a_roundtrip() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("connections.toml");
         let (id, other, gid) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
@@ -670,15 +688,44 @@ mod tests {
             before["connections"][0].get("futuro_c")
         );
         assert!(before["connections"][0].get("futuro_c").is_some());
-        assert_eq!(after["version"].as_integer(), Some(3));
+        assert_eq!(after["connections"][0]["color"].as_integer(), Some(5));
+        assert_eq!(after["version"].as_integer(), Some(4));
         let (again, outcome) = ConnectionStore::load(path).unwrap();
         assert!(matches!(outcome, LoadOutcome::Ok));
         assert_eq!(again.library(), s.library());
         assert_eq!(again.get(id).unwrap().color, None);
-        assert_eq!(again.library().version, 3);
+        assert_eq!(again.library().version, 4);
     }
 
-    fn with_extra(path: &Path, id: Uuid, gid: Uuid) {
+    #[test]
+    fn edited_forward_keeps_unknown_keys_when_one_is_added() {
+        let (d, mut s, id) = loaded(
+            "auth = { type = \"Agent\" }\nforwards = [{ type = \"Dynamic\", bind_host = \"::1\", bind_port = 1080, auto_start = false, label = \"db\" }]\n",
+        );
+        let mut c = s.get(id).unwrap().clone();
+        c.forwards = vec![
+            ForwardRule::Dynamic {
+                bind_host: "::1".into(),
+                bind_port: 1081,
+                auto_start: true,
+            },
+            ForwardRule::Local {
+                bind_host: "127.0.0.1".into(),
+                bind_port: 8080,
+                dest_host: "d".into(),
+                dest_port: 80,
+                auto_start: false,
+            },
+        ];
+        s.upsert_connection(c).unwrap();
+        let t = table(&d.path().join("connections.toml"));
+        let rules = &t["connections"][0]["forwards"];
+        assert_eq!(rules[0]["bind_port"].as_integer(), Some(1081));
+        assert_eq!(rules[0]["label"].as_str(), Some("db"));
+        assert!(rules[1].get("label").is_none());
+    }
+
+    fn with_future(path: &Path, id: Uuid, gid: Uuid) {
         fs::write(
             path,
             format!(
@@ -689,21 +736,17 @@ mod tests {
     }
 
     #[test]
-    fn ui_save_keeps_connection_extra() {
+    fn ui_save_keeps_unknown_fields() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("connections.toml");
         let (id, gid) = (Uuid::new_v4(), Uuid::new_v4());
-        with_extra(&path, id, gid);
+        with_future(&path, id, gid);
         let (mut s, _) = ConnectionStore::load(path.clone()).unwrap();
-        let c = Connection {
-            extra: toml::Table::new(),
-            ..s.get(id).unwrap().clone()
-        };
+        let mut c = s.get(id).unwrap().clone();
+        c.name = "renamed".into();
         s.upsert_connection(c).unwrap();
-        let g = Group {
-            extra: toml::Table::new(),
-            ..s.library().groups[0].clone()
-        };
+        let mut g = s.library().groups[0].clone();
+        g.name = "renamed".into();
         s.upsert_group(g).unwrap();
         let t = table(&path);
         assert_eq!(t["connections"][0]["futuro_c"].as_integer(), Some(1));
@@ -711,32 +754,86 @@ mod tests {
     }
 
     #[test]
-    fn incoming_extra_is_ignored_on_update() {
-        let (d, mut s) = store();
-        let mut a = conn("a");
-        s.upsert_connection(a.clone()).unwrap();
-        a.extra.insert("iniettato".into(), 1.into());
-        s.upsert_connection(a.clone()).unwrap();
-        let mut g = Group {
-            id: Uuid::new_v4(),
-            name: "g".into(),
-            color: None,
-            extra: Default::default(),
+    fn unknown_theme_color_and_icon_survive_a_save() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("settings.toml");
+        fs::write(
+            &path,
+            "theme = \"neon\"\nterminal_theme = \"x\"\ncursor_style = \"y\"\n",
+        )
+        .unwrap();
+        let (mut s, outcome) = SettingsStore::load(path.clone());
+        assert!(matches!(outcome, LoadOutcome::Ok));
+        assert_eq!(s.get().theme, Theme::System);
+        let new = Settings {
+            font_size: 16,
+            ..s.get().clone()
         };
-        s.upsert_group(g.clone()).unwrap();
-        g.extra.insert("iniettato".into(), 1.into());
-        s.upsert_group(g).unwrap();
-        let text = fs::read_to_string(d.path().join("connections.toml")).unwrap();
-        assert!(!text.contains("iniettato"), "{text}");
-        assert!(s.get(a.id).unwrap().extra.is_empty());
+        s.save(new).unwrap();
+        let t = table(&path);
+        assert_eq!(t["theme"].as_str(), Some("neon"));
+        assert_eq!(t["terminal_theme"].as_str(), Some("x"));
+        assert_eq!(t["cursor_style"].as_str(), Some("y"));
+        assert_eq!(t["font_size"].as_integer(), Some(16));
+        // Choosing another theme replaces the unknown one.
+        let new = Settings {
+            theme: Theme::Dark,
+            ..s.get().clone()
+        };
+        s.save(new).unwrap();
+        assert_eq!(table(&path)["theme"].as_str(), Some("Dark"));
+
+        let path = d.path().join("connections.toml");
+        let id = Uuid::new_v4();
+        fs::write(
+            &path,
+            format!(
+                "version = 3\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\ncolor = \"pink\"\nicon = \"rocket\"\nauth = {{ type = \"Agent\" }}\n"
+            ),
+        )
+        .unwrap();
+        let (mut s, _) = ConnectionStore::load(path.clone()).unwrap();
+        for name in ["renamed", "again"] {
+            let mut c = s.get(id).unwrap().clone();
+            c.name = name.into();
+            s.upsert_connection(c).unwrap();
+            let t = table(&path);
+            assert_eq!(t["connections"][0]["name"].as_str(), Some(name));
+            assert_eq!(t["connections"][0]["color"].as_str(), Some("pink"));
+            assert_eq!(t["connections"][0]["icon"].as_str(), Some("rocket"));
+        }
     }
 
     #[test]
-    fn delete_drops_extra() {
+    fn failed_write_changes_nothing() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("connections.toml");
         let (id, gid) = (Uuid::new_v4(), Uuid::new_v4());
-        with_extra(&path, id, gid);
+        with_future(&path, id, gid);
+        let (mut s, _) = ConnectionStore::load(path.clone()).unwrap();
+        let before = s.library().clone();
+        // A directory in the way makes the rename fail.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(
+            s.delete_connection(id, &MemorySecretStore::default())
+                .is_err()
+        );
+        assert_eq!(s.library(), &before);
+        fs::remove_dir(&path).unwrap();
+        s.upsert_connection(conn("x")).unwrap();
+        assert_eq!(
+            table(&path)["connections"][0]["futuro_c"].as_integer(),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn delete_drops_unknown_fields() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let (id, gid) = (Uuid::new_v4(), Uuid::new_v4());
+        with_future(&path, id, gid);
         let (mut s, _) = ConnectionStore::load(path.clone()).unwrap();
         s.delete_connection(id, &MemorySecretStore::default())
             .unwrap();
@@ -761,15 +858,114 @@ mod tests {
         assert_eq!(s.get(id).unwrap().forwards.len(), 1);
     }
 
+    const UNKNOWN: &str =
+        "auth = { type = \"Fido\", device = \"x\" }\nforwards = [{ type = \"Udp\", port = 53 }]\n";
+
+    /// A store read from a file with one connection, `rest` added to it.
+    fn loaded(rest: &str) -> (TempDir, ConnectionStore, Uuid) {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let id = Uuid::new_v4();
+        fs::write(
+            &path,
+            format!(
+                "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\n{rest}"
+            ),
+        )
+        .unwrap();
+        let (s, outcome) = ConnectionStore::load(path).unwrap();
+        assert!(matches!(outcome, LoadOutcome::Ok), "{outcome:?}");
+        (d, s, id)
+    }
+
     #[test]
-    fn import_starts_with_empty_extra() {
-        let (d, mut s) = store();
-        let mut a = conn("a");
-        a.extra.insert("iniettato".into(), 1.into());
-        s.import(vec![a.clone()], None).unwrap();
-        assert!(s.get(a.id).unwrap().extra.is_empty());
-        let text = fs::read_to_string(d.path().join("connections.toml")).unwrap();
-        assert!(!text.contains("iniettato"), "{text}");
+    fn unknown_auth_and_forward_survive() {
+        let (d, mut s, id) = loaded(UNKNOWN);
+        let path = d.path().join("connections.toml");
+        let before = table(&path);
+        let g = group("g");
+        s.upsert_group(g.clone()).unwrap();
+        let mut c = s.get(id).unwrap().clone();
+        c.group_id = Some(g.id);
+        s.upsert_connection(c).unwrap();
+        let after = table(&path);
+        for key in ["auth", "forwards"] {
+            assert_eq!(after["connections"][0][key], before["connections"][0][key]);
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("Unknown"), "{text}");
+    }
+
+    #[test]
+    fn unknown_auth_cannot_be_added() {
+        let (_d, mut s, id) = loaded("auth = { type = \"Agent\" }\n");
+        let new = Connection {
+            auth: AuthMethod::Unknown,
+            ..conn("a")
+        };
+        assert!(matches!(
+            s.upsert_connection(new.clone()),
+            Err(CoreError::NeedsNewer)
+        ));
+        assert!(matches!(
+            s.import(vec![new], None),
+            Err(CoreError::NeedsNewer)
+        ));
+        let mut saved = s.get(id).unwrap().clone();
+        saved.auth = AuthMethod::Unknown;
+        assert!(matches!(
+            s.upsert_connection(saved),
+            Err(CoreError::NeedsNewer)
+        ));
+        assert_eq!(s.library().connections.len(), 1);
+    }
+
+    #[test]
+    fn a_saved_connection_gains_no_unknown_forward() {
+        let (_d, mut s, id) = loaded(UNKNOWN);
+        let mut c = s.get(id).unwrap().clone();
+        c.forwards.push(ForwardRule::Unknown);
+        assert!(matches!(s.upsert_connection(c), Err(CoreError::NeedsNewer)));
+    }
+
+    #[test]
+    fn a_copy_leaves_unknown_forwards_behind() {
+        let (_d, mut s) = store();
+        let known = ForwardRule::Dynamic {
+            bind_host: "127.0.0.1".into(),
+            bind_port: 1080,
+            auto_start: false,
+        };
+        let copy = Connection {
+            forwards: vec![ForwardRule::Unknown, known.clone()],
+            ..conn("a")
+        };
+        s.upsert_connection(copy.clone()).unwrap();
+        assert_eq!(
+            s.get(copy.id).unwrap().forwards,
+            std::slice::from_ref(&known)
+        );
+        let imported = Connection {
+            id: Uuid::new_v4(),
+            ..copy
+        };
+        s.import(vec![imported.clone()], None).unwrap();
+        assert_eq!(s.get(imported.id).unwrap().forwards, [known]);
+    }
+
+    #[test]
+    fn jump_chain_refuses_unknown_auth() {
+        let (_d, mut s, id) = loaded(UNKNOWN);
+        assert!(matches!(s.jump_chain(id), Err(CoreError::NeedsNewer)));
+        let target = Connection {
+            jump_via: Some(id),
+            ..conn("t")
+        };
+        s.upsert_connection(target.clone()).unwrap();
+        assert!(matches!(
+            s.jump_chain(target.id),
+            Err(CoreError::NeedsNewer)
+        ));
     }
 
     #[test]
@@ -880,20 +1076,20 @@ mod tests {
         let path = dir.path().join("connections.toml");
         let id = Uuid::new_v4();
         let text = format!(
-            "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Agent\" }}\n"
+            "version = 5\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Agent\" }}\n"
         );
         fs::write(&path, &text).unwrap();
         (path, text)
     }
 
     #[test]
-    fn v4_is_read_only() {
+    fn v5_is_read_only() {
         let d = TempDir::new().unwrap();
         let (path, text) = newer_file(&d);
         let (mut s, outcome) = ConnectionStore::load(path.clone()).unwrap();
         assert!(matches!(
             outcome,
-            LoadOutcome::ReadOnlyNewerVersion { found: 4 }
+            LoadOutcome::ReadOnlyNewerVersion { found: 5 }
         ));
         assert_eq!(s.library().connections.len(), 1);
         let id = s.library().connections[0].id;
@@ -910,7 +1106,6 @@ mod tests {
                 id: Uuid::new_v4(),
                 name: "g".into(),
                 color: None,
-                extra: Default::default(),
             }),
             Err(CoreError::ReadOnly)
         ));
@@ -928,7 +1123,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: "prod".into(),
             color: Some(TagColor::Teal),
-            extra: Default::default(),
         };
         s.upsert_group(g).unwrap();
         let mut a = conn("a");
@@ -993,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_file_loads_and_is_rewritten_as_v3() {
+    fn v1_file_loads_and_is_rewritten_as_v4() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("connections.toml");
         let id = Uuid::new_v4();
@@ -1010,8 +1204,27 @@ mod tests {
         assert!(
             fs::read_to_string(&path)
                 .unwrap()
-                .starts_with("version = 3")
+                .starts_with("version = 4")
         );
+    }
+
+    #[test]
+    fn v3_loads_and_is_rewritten_as_v4() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let id = Uuid::new_v4();
+        fs::write(
+            &path,
+            format!(
+                "version = 3\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Agent\" }}\n"
+            ),
+        )
+        .unwrap();
+        let (mut s, outcome) = ConnectionStore::load(path.clone()).unwrap();
+        assert!(matches!(outcome, LoadOutcome::Ok));
+        s.upsert_connection(conn("x")).unwrap();
+        assert_eq!(table(&path)["version"].as_integer(), Some(4));
+        assert_eq!(s.get(id).unwrap().name, "n");
     }
 
     #[test]
@@ -1038,7 +1251,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: "g".into(),
             color: None,
-            extra: Default::default(),
         };
         s.upsert_group(g.clone()).unwrap();
         let mut a = conn("a");
@@ -1231,7 +1443,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_save_keeps_extra() {
+    fn settings_save_keeps_unknown_fields() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("settings.toml");
         fs::write(&path, "futuro = \"x\"\nfont_size = 15\n").unwrap();
@@ -1239,14 +1451,12 @@ mod tests {
         assert!(matches!(outcome, LoadOutcome::Ok));
         let new = Settings {
             font_size: 16,
-            extra: toml::Table::new(),
             ..s.get().clone()
         };
         s.save(new).unwrap();
         let t = table(&path);
         assert_eq!(t["futuro"].as_str(), Some("x"));
         assert_eq!(t["font_size"].as_integer(), Some(16));
-        assert_eq!(s.get().extra.len(), 1);
     }
 
     #[test]
@@ -1254,10 +1464,13 @@ mod tests {
         let d = TempDir::new().unwrap();
         let path = d.path().join("settings.toml");
         fs::write(&path, "terminal_theme = 5\nfuturo = 1\n").unwrap();
-        let (s, outcome) = SettingsStore::load(path);
+        let (mut s, outcome) = SettingsStore::load(path.clone());
         assert!(matches!(outcome, LoadOutcome::Ok));
         assert_eq!(s.get().terminal_theme, Settings::default().terminal_theme);
-        assert_eq!(s.get().extra.len(), 1);
+        s.save(s.get().clone()).unwrap();
+        let t = table(&path);
+        assert_eq!(t["terminal_theme"].as_integer(), Some(5));
+        assert_eq!(t["futuro"].as_integer(), Some(1));
     }
 
     #[test]
@@ -1331,7 +1544,6 @@ mod tests {
             id: g,
             name: "g".into(),
             color: None,
-            extra: toml::Table::new(),
         })
         .unwrap();
         s.import(vec![conn("a"), conn("b")], Some(g)).unwrap();
@@ -1386,7 +1598,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: name.into(),
             color: None,
-            extra: Default::default(),
         }
     }
 
@@ -1423,15 +1634,6 @@ mod tests {
         let g = group("prod");
         s.upsert_group(g.clone()).unwrap();
         assert_eq!(s.import_bundle(vec![], vec![in_group("a", &g)]).unwrap(), 1);
-    }
-
-    #[test]
-    fn import_bundle_starts_with_empty_extra() {
-        let (_d, mut s) = store();
-        let mut g = group("prod");
-        g.extra.insert("futuro".into(), 1.into());
-        s.import_bundle(vec![g], vec![]).unwrap();
-        assert!(s.library().groups[0].extra.is_empty());
     }
 
     #[test]

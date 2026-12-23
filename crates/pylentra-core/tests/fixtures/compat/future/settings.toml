@@ -1,0 +1,22 @@
+theme = "HighContrast"
+font_family = "monospace"
+font_size = 18
+language = "it"
+terminal_theme = "gruvbox"
+cursor_style = "beam"
+cursor_blink = true
+scrollback = 10000
+copy_on_select = false
+default_user = "alice"
+default_port = 22
+connect_timeout_secs = 15
+keepalive_secs = 30
+auto_reconnect = false
+confirm_close_active = true
+check_updates = true
+sftp_show_hidden = false
+sftp_panel_width = 0.25
+ligatures = true
+
+[window]
+width = 800

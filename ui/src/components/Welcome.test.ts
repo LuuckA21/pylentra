@@ -13,6 +13,7 @@ const conn = (id: string, name: string) =>
     host: `${name}.example.com`,
     port: 22,
     username: "luca",
+    auth: { type: "Agent" },
   }) as Connection;
 
 beforeEach(() => {
@@ -42,4 +43,19 @@ test("without recents shows only the welcome text", () => {
   expect(screen.getByText("Open a connection from the list.")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByText("Recent connections")).toBeNull();
+});
+
+test("a recent that needs a newer version says so and does not open", async () => {
+  library.connections = [
+    { ...conn("a", "web"), auth: { type: "Unknown" } } as Connection,
+  ];
+  recordRecent("a");
+  const onopen = vi.fn();
+  render(Welcome, { onopen });
+  const item = screen.getByRole("button", {
+    name: /Requires a newer version of Pylentra/,
+  });
+  expect(item.getAttribute("aria-disabled")).toBe("true");
+  await fireEvent.click(item);
+  expect(onopen).not.toHaveBeenCalled();
 });

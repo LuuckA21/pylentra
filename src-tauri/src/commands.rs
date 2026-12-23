@@ -82,6 +82,8 @@ pub fn do_connection_save(
             save_passphrase, ..
         } => (false, *save_passphrase),
         AuthMethod::Agent | AuthMethod::Auto => (false, false),
+        // What it saved is not ours to forget.
+        AuthMethod::Unknown => (true, true),
     };
     let (keep_password, keep_passphrase) = keeps(&connection.auth);
     let old = store.get(connection.id).ok().map(|c| {
@@ -351,16 +353,17 @@ pub fn do_library_export(
     exported_at: &str,
 ) -> Result<ExportDone, ApiError> {
     let path = export_target(picked)?;
-    let (text, with_snippets) = {
+    let (text, left_out, with_snippets) = {
         let store = state.store();
         let snippets = state.snippets();
-        let text = export::export(store.library(), snippets.list(), exported_at)?;
-        (text, !snippets.is_unavailable())
+        let (text, left_out) = export::export(store.library(), snippets.list(), exported_at)?;
+        (text, left_out, !snippets.is_unavailable())
     };
     atomic_write(&path, &text)?;
     Ok(ExportDone {
         path: path.display().to_string(),
         snippets: with_snippets,
+        left_out,
     })
 }
 
@@ -848,13 +851,11 @@ mod tests {
             color: None,
             icon: None,
             notes: None,
-            extra: Default::default(),
         }
     }
 
     #[test]
     fn ui_json_with_nulls_still_deserializes() {
-        // `extra` is flattened, so serde buffers the whole object first.
         let c: Connection = serde_json::from_value(serde_json::json!({
             "id": Uuid::new_v4(), "name": "n", "group_id": null, "host": "h",
             "port": 22, "username": "u", "auth": { "type": "Agent" },
@@ -862,15 +863,14 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((c.group_id, c.color), (None, None));
-        assert!(c.extra.is_empty());
         let g: Group =
             serde_json::from_value(serde_json::json!({ "id": Uuid::new_v4(), "name": "g" }))
                 .unwrap();
-        assert!(g.extra.is_empty());
+        assert_eq!(g.color, None);
     }
 
     #[test]
-    fn settings_save_from_ui_keeps_extra() {
+    fn settings_save_from_ui_keeps_unknown_fields() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("settings.toml");
         std::fs::write(
@@ -880,9 +880,9 @@ mod tests {
         .unwrap();
         let state =
             AppState::load(d.path(), None, None, Arc::new(MemorySecretStore::default())).unwrap();
-        // What the UI does: get, JSON, back, with `futuro_nan` now `null`.
+        // What the UI does: get, JSON, back, never seeing the unknown keys.
         let json = serde_json::to_string(&do_settings_get(&state)).unwrap();
-        assert!(json.contains("\"futuro\":\"x\""), "{json}");
+        assert!(!json.contains("futuro"), "{json}");
         let back: Settings = serde_json::from_str(&json).unwrap();
         do_settings_save(&state, back).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
@@ -890,35 +890,6 @@ mod tests {
         assert!(text.contains("futuro_nan = nan"), "{text}");
         assert!(text.contains("futuro_arr = [nan]"), "{text}");
         assert!(text.contains("x = inf"), "{text}");
-    }
-
-    #[test]
-    fn nested_null_unknown_keys_are_dropped_from_ui_json() {
-        let c: Connection = serde_json::from_value(serde_json::json!({
-            "id": Uuid::new_v4(), "name": "n", "host": "h", "port": 22,
-            "username": "u", "auth": { "type": "Agent" }, "forwards": [],
-            "x": [null], "y": { "z": null }, "ok": 1,
-        }))
-        .unwrap();
-        assert_eq!(c.extra.keys().collect::<Vec<_>>(), ["ok"]);
-        let s: Settings =
-            serde_json::from_str(r#"{"x":[null],"y":{"z":null},"font_size":15}"#).unwrap();
-        assert!(s.extra.is_empty());
-    }
-
-    #[test]
-    fn null_unknown_keys_are_dropped_from_ui_json() {
-        let c: Connection = serde_json::from_value(serde_json::json!({
-            "id": Uuid::new_v4(), "name": "n", "host": "h", "port": 22,
-            "username": "u", "auth": { "type": "Agent" }, "forwards": [],
-            "futuro": null, "futuro2": 3,
-        }))
-        .unwrap();
-        assert_eq!(c.extra.len(), 1);
-        assert!(!c.extra.contains_key("futuro"));
-        let s: Settings = serde_json::from_str(r#"{"futuro":null,"font_size":15}"#).unwrap();
-        assert!(s.extra.is_empty());
-        assert_eq!(s.font_size, 15);
     }
 
     fn secret(state: &AppState, id: Uuid, kind: SecretKind) -> Option<String> {
@@ -1071,6 +1042,104 @@ mod tests {
     }
 
     #[test]
+    fn connection_save_of_unknown_auth_keeps_the_secrets() {
+        let d = TempDir::new().unwrap();
+        let id = Uuid::new_v4();
+        std::fs::write(
+            d.path().join("connections.toml"),
+            format!(
+                "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
+            ),
+        )
+        .unwrap();
+        let state =
+            AppState::load(d.path(), None, None, Arc::new(MemorySecretStore::default())).unwrap();
+        for kind in [SecretKind::Password, SecretKind::Passphrase] {
+            state
+                .secrets
+                .set(id, kind, &"s".to_string().into())
+                .unwrap();
+        }
+        let group = Group {
+            id: Uuid::new_v4(),
+            name: "g".into(),
+            color: None,
+        };
+        do_group_save(&state, group.clone()).unwrap();
+        let mut c = do_library_get(&state).connections.remove(0);
+        c.group_id = Some(group.id);
+        do_connection_save(&state, c, None, None).unwrap();
+        for kind in [SecretKind::Password, SecretKind::Passphrase] {
+            assert_eq!(secret(&state, id, kind).as_deref(), Some("s"));
+        }
+    }
+
+    #[test]
+    fn connection_save_from_or_to_unknown_auth() {
+        let changes: [fn(&mut Connection); 2] = [
+            |c| c.auth = AuthMethod::Agent,
+            |c| c.host = "elsewhere.example".into(),
+        ];
+        for change in changes {
+            let d = TempDir::new().unwrap();
+            let id = Uuid::new_v4();
+            std::fs::write(
+                d.path().join("connections.toml"),
+                format!(
+                    "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
+                ),
+            )
+            .unwrap();
+            let state =
+                AppState::load(d.path(), None, None, Arc::new(MemorySecretStore::default()))
+                    .unwrap();
+            for kind in [SecretKind::Password, SecretKind::Passphrase] {
+                state
+                    .secrets
+                    .set(id, kind, &"s".to_string().into())
+                    .unwrap();
+            }
+            let mut c = do_library_get(&state).connections.remove(0);
+            change(&mut c);
+            do_connection_save(&state, c, None, None).unwrap();
+            for kind in [SecretKind::Password, SecretKind::Passphrase] {
+                assert_eq!(secret(&state, id, kind), None);
+            }
+        }
+        let (_d, state) = state_with(Arc::new(MemorySecretStore::default()));
+        let c = conn("a");
+        do_connection_save(&state, c.clone(), Some("pw".into()), None).unwrap();
+        let unknown = Connection {
+            auth: AuthMethod::Unknown,
+            host: "elsewhere.example".into(),
+            ..c.clone()
+        };
+        let err = do_connection_save(&state, unknown, None, None).unwrap_err();
+        assert_eq!(err.code, "config.needs_newer");
+        assert_eq!(
+            secret(&state, c.id, SecretKind::Password).as_deref(),
+            Some("pw")
+        );
+    }
+
+    #[test]
+    fn library_export_counts_what_it_leaves_out() {
+        let d = TempDir::new().unwrap();
+        let id = Uuid::new_v4();
+        std::fs::write(
+            d.path().join("connections.toml"),
+            format!(
+                "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
+            ),
+        )
+        .unwrap();
+        let state =
+            AppState::load(d.path(), None, None, Arc::new(MemorySecretStore::default())).unwrap();
+        let done = do_library_export(&state, &d.path().join("out.toml"), "2026-10-30").unwrap();
+        assert_eq!(done.left_out, 1);
+    }
+
+    #[test]
     fn connection_save_survives_failing_secret_delete() {
         let (_d, state) = state_with(Arc::new(FailingSecretStore));
         let c = conn("a");
@@ -1117,7 +1186,6 @@ mod tests {
             text: "ls".into(),
             run: false,
             connection_id,
-            extra: Default::default(),
         }
     }
 
@@ -1432,7 +1500,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: name.into(),
             color: None,
-            extra: Default::default(),
         }
     }
 

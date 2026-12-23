@@ -45,26 +45,6 @@ pub(crate) fn lenient_or_default<'de, D: Deserializer<'de>, T: DeserializeOwned 
     Ok(lenient(d)?.unwrap_or_default())
 }
 
-/// Reads the unknown keys of a flattened `extra`, dropping values with no TOML
-/// form (`null`, also nested): a non-finite float (`nan`) reaches the UI as
-/// `null`, which `toml::Value` would refuse on the way back.
-pub(crate) fn lenient_extra<'de, D: Deserializer<'de>>(d: D) -> Result<toml::Table, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Lenient {
-        V(toml::Value),
-        Skip(serde::de::IgnoredAny),
-    }
-    let raw = std::collections::BTreeMap::<String, Lenient>::deserialize(d)?;
-    Ok(raw
-        .into_iter()
-        .filter_map(|(k, v)| match v {
-            Lenient::V(v) => Some((k, v)),
-            Lenient::Skip(_) => None,
-        })
-        .collect())
-}
-
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
@@ -130,9 +110,6 @@ pub struct Connection {
     )]
     #[ts(optional)]
     pub notes: Option<String>,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -149,6 +126,9 @@ pub enum AuthMethod {
     Agent,
     /// The agent, then `SessionOptions::default_keys`, then password; nothing is saved.
     Auto,
+    /// A type from a newer version; the file keeps its table.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -174,6 +154,9 @@ pub enum ForwardRule {
         bind_port: u16,
         auto_start: bool,
     },
+    /// A type from a newer version; the file keeps its table. It never starts.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
@@ -188,14 +171,12 @@ pub struct Group {
     )]
     #[ts(optional)]
     pub color: Option<TagColor>,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, TS)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, TS)]
 #[ts(export)]
 pub enum Theme {
+    #[default]
     System,
     Light,
     Dark,
@@ -227,6 +208,7 @@ pub enum CursorStyle {
 #[serde(default)]
 #[ts(export)]
 pub struct Settings {
+    #[serde(deserialize_with = "lenient_or_default")]
     pub theme: Theme,
     pub font_family: String,
     pub font_size: u16,
@@ -249,9 +231,6 @@ pub struct Settings {
     pub sftp_show_hidden: bool,
     /// Fraction of the window width, within `SFTP_PANEL_WIDTH`.
     pub sftp_panel_width: f32,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
 impl Default for Settings {
@@ -275,7 +254,6 @@ impl Default for Settings {
             check_updates: true,
             sftp_show_hidden: false,
             sftp_panel_width: 0.3,
-            extra: toml::Table::new(),
         }
     }
 }
@@ -374,6 +352,10 @@ impl Group {
 }
 
 impl ForwardRule {
+    pub fn is_known(&self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+
     /// `L bind:port:dest:port`, `R port:dest:port` or `D bind:port`, as in ssh(1).
     pub fn summary(&self) -> String {
         // IPv6 literals are bracketed, as in ssh(1).
@@ -407,14 +389,17 @@ impl ForwardRule {
                 bind_port,
                 ..
             } => format!("D {}:{bind_port}", b(bind_host)),
+            Self::Unknown => String::new(),
         }
     }
 
     pub fn set_auto_start(&mut self, on: bool) {
-        let (Self::Local { auto_start, .. }
+        if let Self::Local { auto_start, .. }
         | Self::Remote { auto_start, .. }
-        | Self::Dynamic { auto_start, .. }) = self;
-        *auto_start = on;
+        | Self::Dynamic { auto_start, .. } = self
+        {
+            *auto_start = on;
+        }
     }
 
     /// Reports fields as `<prefix>.<field>`, e.g. `forwards[0].bind_port`.
@@ -453,6 +438,8 @@ impl ForwardRule {
                 check_host(bind_host)?;
                 (bind_port, None)
             }
+            // Nothing here can be checked.
+            Self::Unknown => return Ok(()),
         };
         require_nonzero(*bind_port, format!("{prefix}.bind_port"))?;
         if let Some((host, port)) = dest {
@@ -592,7 +579,6 @@ mod tests {
             color: None,
             icon: None,
             notes: None,
-            extra: Default::default(),
         }
     }
 

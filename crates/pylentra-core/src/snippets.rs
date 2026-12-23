@@ -1,5 +1,5 @@
 use crate::error::CoreError;
-use crate::model::lenient_extra;
+use crate::keep::merged;
 use crate::store::{LoadOutcome, atomic_write, load_versioned};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use ts_rs::TS;
 use uuid::Uuid;
 
-pub const SNIPPETS_VERSION: u32 = 1;
+pub const SNIPPETS_VERSION: u32 = 2;
 const MAX_NAME_CHARS: usize = 80;
 const MAX_TEXT_BYTES: usize = 65_536;
 
@@ -22,9 +22,6 @@ pub struct Snippet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection_id: Option<Uuid>,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    #[ts(skip)]
-    pub extra: toml::Table,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -32,8 +29,6 @@ pub struct SnippetFile {
     pub version: u32,
     #[serde(default)]
     pub snippets: Vec<Snippet>,
-    #[serde(flatten, deserialize_with = "lenient_extra")]
-    pub extra: toml::Table,
 }
 
 impl Default for SnippetFile {
@@ -41,7 +36,6 @@ impl Default for SnippetFile {
         Self {
             version: SNIPPETS_VERSION,
             snippets: vec![],
-            extra: toml::Table::new(),
         }
     }
 }
@@ -66,9 +60,8 @@ impl Snippet {
 
 pub struct SnippetStore {
     path: PathBuf,
-    snippets: Vec<Snippet>,
-    /// Unknown top-level keys of the file, written back on every save.
-    extra: toml::Table,
+    file: SnippetFile,
+    raw: toml::Table,
     read_only: bool,
     /// The file could not be read: the list is empty, not the file's.
     unavailable: bool,
@@ -76,12 +69,12 @@ pub struct SnippetStore {
 
 impl SnippetStore {
     pub fn load(path: PathBuf) -> Result<(Self, LoadOutcome), CoreError> {
-        let (file, outcome, read_only) = load_versioned::<SnippetFile>(&path, SNIPPETS_VERSION)?;
+        let (file, outcome, read_only, raw) = load_versioned(&path, SNIPPETS_VERSION)?;
         Ok((
             Self {
                 path,
-                snippets: file.snippets,
-                extra: file.extra,
+                file,
+                raw,
                 read_only,
                 unavailable: false,
             },
@@ -94,8 +87,8 @@ impl SnippetStore {
     pub fn unavailable(path: PathBuf) -> Self {
         Self {
             path,
-            snippets: vec![],
-            extra: toml::Table::new(),
+            file: SnippetFile::default(),
+            raw: toml::Table::new(),
             read_only: true,
             unavailable: true,
         }
@@ -106,7 +99,7 @@ impl SnippetStore {
     }
 
     pub fn list(&self) -> &[Snippet] {
-        &self.snippets
+        &self.file.snippets
     }
 
     fn writable(&self) -> Result<(), CoreError> {
@@ -122,30 +115,23 @@ impl SnippetStore {
         let file = SnippetFile {
             version: SNIPPETS_VERSION,
             snippets: candidate,
-            extra: self.extra.clone(),
         };
-        let text = toml::to_string_pretty(&file)
-            .map_err(|e| CoreError::invalid("snippets", e.to_string()))?;
+        let invalid = |e: toml::ser::Error| CoreError::invalid("snippets", e.to_string());
+        let raw = merged(&file, &self.file, &self.raw).map_err(invalid)?;
+        let text = toml::to_string_pretty(&raw).map_err(invalid)?;
         atomic_write(&self.path, &text)?;
-        self.snippets = file.snippets;
+        self.file = file;
+        self.raw = raw;
         Ok(())
     }
 
     pub fn upsert(&mut self, s: Snippet) -> Result<(), CoreError> {
         self.writable()?;
         s.validate()?;
-        let mut candidate = self.snippets.clone();
-        // The store owns `extra`: the incoming copy is ignored.
-        let mut s = s;
+        let mut candidate = self.file.snippets.clone();
         match candidate.iter_mut().find(|x| x.id == s.id) {
-            Some(slot) => {
-                s.extra = std::mem::take(&mut slot.extra);
-                *slot = s;
-            }
-            None => {
-                s.extra = toml::Table::new();
-                candidate.push(s);
-            }
+            Some(slot) => *slot = s,
+            None => candidate.push(s),
         }
         self.commit(candidate)
     }
@@ -157,14 +143,13 @@ impl SnippetStore {
             return Ok(0);
         }
         let n = snippets.len();
-        let mut candidate = self.snippets.clone();
+        let mut candidate = self.file.snippets.clone();
         let mut seen: HashSet<Uuid> = candidate.iter().map(|x| x.id).collect();
-        for mut s in snippets {
+        for s in snippets {
             s.validate()?;
             if !seen.insert(s.id) {
                 return Err(CoreError::invalid("id", "already exists"));
             }
-            s.extra = toml::Table::new();
             candidate.push(s);
         }
         self.commit(candidate)?;
@@ -173,9 +158,9 @@ impl SnippetStore {
 
     pub fn delete(&mut self, id: Uuid) -> Result<(), CoreError> {
         self.writable()?;
-        let mut candidate = self.snippets.clone();
+        let mut candidate = self.file.snippets.clone();
         candidate.retain(|s| s.id != id);
-        if candidate.len() == self.snippets.len() {
+        if candidate.len() == self.file.snippets.len() {
             return Err(CoreError::NotFound {
                 what: "snippet".into(),
             });
@@ -186,9 +171,9 @@ impl SnippetStore {
     /// Drops the snippets tied to a deleted connection; writes only if any.
     pub fn remove_for_connection(&mut self, id: Uuid) -> Result<usize, CoreError> {
         self.writable()?;
-        let mut candidate = self.snippets.clone();
+        let mut candidate = self.file.snippets.clone();
         candidate.retain(|s| s.connection_id != Some(id));
-        let removed = self.snippets.len() - candidate.len();
+        let removed = self.file.snippets.len() - candidate.len();
         if removed > 0 {
             self.commit(candidate)?;
         }
@@ -210,7 +195,6 @@ mod tests {
             text: text.into(),
             run: false,
             connection_id: None,
-            extra: Default::default(),
         }
     }
 
@@ -238,7 +222,7 @@ mod tests {
         toml::from_str(&fs::read_to_string(d.path().join("snippets.toml")).unwrap()).unwrap()
     }
 
-    fn with_extra(d: &TempDir, id: Uuid) -> SnippetStore {
+    fn with_future(d: &TempDir, id: Uuid) -> SnippetStore {
         fs::write(
             d.path().join("snippets.toml"),
             format!(
@@ -250,9 +234,9 @@ mod tests {
     }
 
     #[test]
-    fn extra_survives_roundtrip() {
+    fn unknown_fields_survive_a_roundtrip() {
         let d = TempDir::new().unwrap();
-        let mut s = with_extra(&d, Uuid::new_v4());
+        let mut s = with_future(&d, Uuid::new_v4());
         s.upsert(snip("b", "pwd")).unwrap();
         let t = table(&d);
         assert_eq!(t["futuro"].as_str(), Some("x"));
@@ -261,12 +245,11 @@ mod tests {
     }
 
     #[test]
-    fn ui_save_keeps_snippet_extra() {
+    fn ui_save_keeps_unknown_fields() {
         let d = TempDir::new().unwrap();
         let id = Uuid::new_v4();
-        let mut s = with_extra(&d, id);
+        let mut s = with_future(&d, id);
         let sn = Snippet {
-            extra: toml::Table::new(),
             name: "renamed".into(),
             ..s.list()[0].clone()
         };
@@ -278,15 +261,21 @@ mod tests {
     }
 
     #[test]
-    fn incoming_extra_is_ignored_on_update() {
-        let (d, mut s) = store();
-        let mut a = snip("a", "ls");
-        a.extra.insert("iniettato".into(), 1.into());
-        s.upsert(a.clone()).unwrap();
-        s.upsert(a.clone()).unwrap();
-        let text = fs::read_to_string(d.path().join("snippets.toml")).unwrap();
-        assert!(!text.contains("iniettato"), "{text}");
-        assert!(s.list()[0].extra.is_empty());
+    fn repeated_id_keeps_its_own_unknown_fields() {
+        let d = TempDir::new().unwrap();
+        let (id, a, b) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let item = |conn: Uuid, n: u8| {
+            format!(
+                "[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\nconnection_id = \"{conn}\"\nfuturo_s = {n}\n"
+            )
+        };
+        fs::write(
+            d.path().join("snippets.toml"),
+            format!("version = 1\n{}{}", item(a, 1), item(b, 2)),
+        )
+        .unwrap();
+        reload(&d).remove_for_connection(a).unwrap();
+        assert_eq!(table(&d)["snippets"][0]["futuro_s"].as_integer(), Some(2));
     }
 
     #[test]
@@ -361,15 +350,34 @@ mod tests {
     }
 
     #[test]
+    fn snippets_v1_is_rewritten_as_v2() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("snippets.toml");
+        let id = Uuid::new_v4();
+        let text =
+            format!("version = 1\n\n[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\n");
+        fs::write(&path, text).unwrap();
+        let (mut s, outcome) = SnippetStore::load(path.clone()).unwrap();
+        assert_eq!(outcome, LoadOutcome::Ok);
+        s.upsert(snip("x", "y")).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("version = 2")
+        );
+        assert_eq!(s.list().len(), 2);
+    }
+
+    #[test]
     fn newer_version_read_only() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("snippets.toml");
         let id = Uuid::new_v4();
         let text =
-            format!("version = 2\n\n[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\n");
+            format!("version = 3\n\n[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\n");
         fs::write(&path, &text).unwrap();
         let (mut s, outcome) = SnippetStore::load(path.clone()).unwrap();
-        assert_eq!(outcome, LoadOutcome::ReadOnlyNewerVersion { found: 2 });
+        assert_eq!(outcome, LoadOutcome::ReadOnlyNewerVersion { found: 3 });
         assert_eq!(s.list().len(), 1);
         assert!(matches!(s.upsert(snip("x", "y")), Err(CoreError::ReadOnly)));
         assert!(matches!(s.delete(id), Err(CoreError::ReadOnly)));
@@ -432,15 +440,6 @@ mod tests {
         assert_eq!(s.import(vec![a.clone(), b.clone()]).unwrap(), 2);
         assert_eq!(s.list(), [old.clone(), a.clone(), b.clone()]);
         assert_eq!(reload(&d).list(), [old, a, b]);
-    }
-
-    #[test]
-    fn import_starts_with_empty_extra() {
-        let (_d, mut s) = store();
-        let mut a = snip("a", "1");
-        a.extra.insert("futuro".into(), 1.into());
-        s.import(vec![a]).unwrap();
-        assert!(s.list()[0].extra.is_empty());
     }
 
     #[test]

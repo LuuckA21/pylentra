@@ -62,7 +62,7 @@
 <div class="bar">
   {#if group}<Pill color={group.color ?? null}>{group.name}</Pill>{/if}
   {#each active as [id, f] (id)}
-    {#if f.state.type === "Active"}
+    {#if f.state.type === "Active" && f.rule.type !== "Unknown"}
       <Pill color="teal" pressed={forwardsOpen} onclick={onforwards}
         >⇄ {f.rule.type === "Dynamic"
           ? t("fwd.dynamicPill", { port: f.state.bound_port })

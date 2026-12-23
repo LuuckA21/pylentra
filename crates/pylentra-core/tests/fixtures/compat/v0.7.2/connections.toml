@@ -1,0 +1,150 @@
+version = 3
+
+[[groups]]
+id = "00000000-0000-4000-8000-000000000101"
+name = "Lab"
+color = "red"
+
+[[groups]]
+id = "00000000-0000-4000-8000-000000000102"
+name = "Office"
+color = "teal"
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000001"
+name = "password"
+group_id = "00000000-0000-4000-8000-000000000101"
+host = "one.example.com"
+port = 22
+username = "alice"
+color = "red"
+icon = "server"
+notes = "first hop"
+
+[connections.auth]
+type = "Password"
+save = true
+
+[[connections.forwards]]
+type = "Local"
+bind_host = "127.0.0.1"
+bind_port = 8080
+dest_host = "db.example.com"
+dest_port = 5432
+auto_start = true
+
+[[connections.forwards]]
+type = "Remote"
+bind_port = 9000
+dest_host = "localhost"
+dest_port = 3000
+auto_start = false
+
+[[connections.forwards]]
+type = "Dynamic"
+bind_host = "127.0.0.1"
+bind_port = 1080
+auto_start = true
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000002"
+name = "key"
+group_id = "00000000-0000-4000-8000-000000000101"
+host = "two.example.com"
+port = 2222
+username = "bob"
+jump_via = "00000000-0000-4000-8000-000000000001"
+forwards = []
+color = "orange"
+icon = "database"
+notes = """
+line one
+line "two" è"""
+
+[connections.auth]
+type = "Key"
+path = "~/.ssh/id_ed25519"
+save_passphrase = true
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000003"
+name = "agent"
+group_id = "00000000-0000-4000-8000-000000000102"
+host = "three.example.com"
+port = 22
+username = "carol"
+jump_via = "00000000-0000-4000-8000-000000000002"
+forwards = []
+color = "amber"
+icon = "web"
+notes = "end of the chain"
+
+[connections.auth]
+type = "Agent"
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000004"
+name = "auto"
+group_id = "00000000-0000-4000-8000-000000000102"
+host = "four.example.com"
+port = 22
+username = "dave"
+forwards = []
+color = "green"
+icon = "nas"
+
+[connections.auth]
+type = "Auto"
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000005"
+name = "five"
+host = "five.example.com"
+port = 22
+username = "erin"
+forwards = []
+color = "teal"
+icon = "raspberry"
+
+[connections.auth]
+type = "Password"
+save = false
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000006"
+name = "six"
+host = "192.0.2.6"
+port = 22
+username = "erin"
+forwards = []
+color = "blue"
+icon = "cloud"
+
+[connections.auth]
+type = "Agent"
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000007"
+name = "seven"
+host = "2001:db8::7"
+port = 22
+username = "erin"
+forwards = []
+color = "violet"
+icon = "container"
+
+[connections.auth]
+type = "Agent"
+
+[[connections]]
+id = "00000000-0000-4000-8000-000000000008"
+name = "eight"
+host = "eight.example.com"
+port = 22
+username = "erin"
+forwards = []
+color = "gray"
+icon = "terminal"
+
+[connections.auth]
+type = "Agent"

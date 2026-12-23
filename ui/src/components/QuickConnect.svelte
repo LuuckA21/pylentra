@@ -6,6 +6,8 @@
   import { library } from "../lib/stores/library.svelte";
   import { openQuickTab } from "../lib/stores/sessions.svelte";
   import { quickDefaults } from "../lib/stores/settings.svelte";
+  import { needsNewer } from "../lib/validate";
+  import Pill from "./ui/Pill.svelte";
   import TextField from "./ui/TextField.svelte";
 
   let {
@@ -60,6 +62,7 @@
 
   function choose(i: number) {
     if (i < suggestions.length) {
+      if (needsNewer(suggestions[i])) return;
       onopen(suggestions[i].id);
       reset();
     } else connectTyped();
@@ -133,12 +136,14 @@
           id={optId(i)}
           role="option"
           aria-selected={i === active}
+          aria-disabled={c && needsNewer(c) ? "true" : undefined}
           class:active={i === active}
           onmousedown={(e) => e.preventDefault()}
           onclick={() => choose(i)}
         >
           {#if c}
             <span class="name">{c.name}</span>
+            {#if needsNewer(c)}<Pill>{t("compat.needsNewer")}</Pill>{/if}
             <span class="addr">{c.username}@{c.host}</span>
           {:else}
             {t("quick.connectTo", { text })}

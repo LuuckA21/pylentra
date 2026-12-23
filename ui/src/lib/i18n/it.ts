@@ -59,6 +59,7 @@ export const it: Record<MessageKey, string> = {
   "icon.cloud": "Cloud",
   "icon.container": "Container",
   "icon.terminal": "Terminale",
+  "compat.needsNewer": "Richiede una versione più recente di Pylentra",
   "menu.edit": "Modifica",
   "menu.duplicate": "Duplica",
   "menu.move": "Sposta in gruppo",
@@ -97,6 +98,7 @@ export const it: Record<MessageKey, string> = {
   "form.addRemote": "Aggiungi inoltro remoto",
   "form.dynamic": "SOCKS {n}: {bind}",
   "form.addDynamic": "+ SOCKS",
+  "form.unknownForward": "Inoltro {n}",
   "form.local": "Inoltro locale {n}",
   "form.remote": "Inoltro remoto {n}",
   "form.bindHost": "Indirizzo di ascolto",
@@ -322,6 +324,10 @@ export const it: Record<MessageKey, string> = {
   "library.networkKey":
     "chiave su un percorso di rete, letta alla connessione: {path}",
   "library.forwards": "inoltri, non avviati automaticamente: {list}",
+  "library.forwardsLeftOut":
+    "inoltri esclusi perché richiedono una versione più recente: {n}",
+  "library.exportLeftOut":
+    "Elementi esclusi perché richiedono una versione più recente: {n}.",
   "library.summary":
     "Gruppi nel file: {new} nuovi, {reused} già presenti. Snippet: {global} globali nuovi, {perConnection} legati alle connessioni.",
   "library.importN": "Importa ({n})",
@@ -343,6 +349,8 @@ export const it: Record<MessageKey, string> = {
   "error.config.jump_cycle": "La catena di jump host contiene un ciclo.",
   "error.config.jump_too_deep":
     "La catena di jump host è troppo lunga (massimo 5).",
+  "error.config.needs_newer":
+    "Questa connessione, o un jump host che usa, richiede una versione più recente di Pylentra.",
   "error.config.read_only":
     "La configurazione è stata scritta da una versione più recente ed è in sola lettura.",
   "error.config.unsupported_version":

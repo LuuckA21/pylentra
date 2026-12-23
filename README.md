@@ -38,6 +38,35 @@ offering to install and restart. On `.deb` installs, installing the update
 asks for your administrator password (it runs `dpkg -i` through `pkexec`,
 `zenity` or `kdialog`); you can also install the new `.deb` by hand.
 
+## Saved files
+
+Your connections, snippets and settings are saved in files, and these rules
+cover moving between versions:
+
+- A newer version opens the files of older ones without losing anything.
+- From 0.11 on, up to and including all 1.x releases, an older version can also
+  edit files saved by a newer one. What it does not know is written back
+  unchanged, unless you change that very value. A connection whose login type it
+  does not know is listed as "Requires a newer version of Pylentra": you can
+  move or delete it, but not open, edit or duplicate it. A port forward of an
+  unknown type never starts and carries the same label; the rest of the
+  connection works.
+- One exception: port forwards have no fixed identity in the file. If a single
+  save replaces one, or edits one and also adds or removes another, data a newer
+  version stored in them can, in rare cases, be lost or move from one to the
+  other.
+- An export leaves out connections and port forwards of an unknown type and
+  says how many. The snippets of a left-out connection, and details this version
+  does not know, are not exported either. An import shows such connections as
+  not selectable, and leaves such forwards out with a note.
+- 0.10 and older open connections and snippets saved by 0.11 or later
+  read-only, without changing them, and refuse their exports. If a file holds a
+  type they do not know, they show an empty library. They may reset settings
+  they do not know; if they cannot read the settings file at all, they reset
+  every setting and keep the old file aside.
+- A connections or snippets file saved in the format of a future 2.0 opens
+  read-only, and may show empty. Its exports are refused.
+
 ## Known limitations
 
 - **RSA user keys.** The underlying `rsa` crate has a known timing

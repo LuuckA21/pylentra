@@ -1,15 +1,15 @@
 use crate::error::CoreError;
 use crate::model::{AuthMethod, Connection, ForwardRule, Group, expand_home, is_network_path};
 use crate::snippets::Snippet;
-use crate::store::Library;
+use crate::store::{Library, strip_unknown};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use ts_rs::TS;
 use uuid::Uuid;
 
 pub const EXPORT_FORMAT: &str = "pylentra-export";
-pub const EXPORT_VERSION: u32 = 1;
+pub const EXPORT_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ExportFile {
@@ -51,6 +51,10 @@ pub struct ImportRow {
     /// Port forwards the connection carries, as `L bind:port:dest:port`. They never start
     /// by themselves after an import.
     pub forwards: Vec<String>,
+    /// The auth type is from a newer version: the row cannot be imported.
+    pub needs_newer: bool,
+    /// Forwards of a type from a newer version, which the import drops.
+    pub forwards_left_out: u32,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, TS)]
@@ -77,6 +81,8 @@ pub struct ImportCounts {
 pub struct ExportDone {
     pub path: String,
     pub snippets: bool,
+    /// Connections and forwards from a newer version that the file does not carry.
+    pub left_out: u32,
 }
 
 /// `path` is only shown: `library_import` reads the file the app remembered.
@@ -99,32 +105,45 @@ fn invalid_file(e: impl ToString) -> CoreError {
     CoreError::invalid("file", e.to_string())
 }
 
-fn without_extra<T: Clone>(items: &[T], extra: fn(&mut T) -> &mut toml::Table) -> Vec<T> {
-    items
-        .iter()
-        .cloned()
-        .map(|mut x| {
-            extra(&mut x).clear();
-            x
-        })
-        .collect()
-}
-
-/// Serializes the library and snippets; unknown (`extra`) fields are never written.
+/// Serializes the library and snippets; what this version does not understand is never written.
+/// Returns the text and how many connections and forwards were left out.
 pub fn export(
     library: &Library,
     snippets: &[Snippet],
     exported_at: &str,
-) -> Result<String, CoreError> {
+) -> Result<(String, u32), CoreError> {
+    let mut left_out = 0;
+    let mut dropped = HashSet::new();
+    let mut connections = Vec::new();
+    for c in &library.connections {
+        let mut c = c.clone();
+        let forwards = c.forwards.len();
+        match strip_unknown(&mut c) {
+            Ok(()) => {
+                left_out += forwards - c.forwards.len();
+                connections.push(c);
+            }
+            Err(_) => {
+                left_out += 1;
+                dropped.insert(c.id);
+            }
+        }
+    }
     let file = ExportFile {
         format: EXPORT_FORMAT.into(),
         version: EXPORT_VERSION,
         exported_at: exported_at.into(),
-        groups: without_extra(&library.groups, |g| &mut g.extra),
-        connections: without_extra(&library.connections, |c| &mut c.extra),
-        snippets: without_extra(snippets, |s| &mut s.extra),
+        groups: library.groups.clone(),
+        connections,
+        snippets: snippets
+            .iter()
+            .filter(|s| !s.connection_id.is_some_and(|id| dropped.contains(&id)))
+            .cloned()
+            .collect(),
     };
-    toml::to_string_pretty(&file).map_err(|e| CoreError::invalid("export", e.to_string()))
+    let text =
+        toml::to_string_pretty(&file).map_err(|e| CoreError::invalid("export", e.to_string()))?;
+    Ok((text, count(left_out)))
 }
 
 /// Checks `format` and `version` on the raw table before the full parse, so a newer file reports its version.
@@ -181,7 +200,14 @@ pub fn preview(
                 }
                 _ => None,
             },
-            forwards: c.forwards.iter().map(ForwardRule::summary).collect(),
+            forwards: c
+                .forwards
+                .iter()
+                .filter(|f| f.is_known())
+                .map(ForwardRule::summary)
+                .collect(),
+            needs_newer: c.auth == AuthMethod::Unknown,
+            forwards_left_out: count(c.forwards.iter().filter(|f| !f.is_known()).count()),
             network_key: match &c.auth {
                 AuthMethod::Key { path, .. } if is_network_path(&expand_home(path)) => {
                     Some(path.display().to_string())
@@ -211,11 +237,13 @@ pub fn preview(
         .filter(|n| library.groups.iter().any(|g| g.name == **n))
         .count();
     let global = file.snippets.iter().filter(|s| s.connection_id.is_none());
-    // Snippets of a connection missing from the file are never imported.
-    let per_connection = file
-        .snippets
-        .iter()
-        .filter(|s| s.connection_id.and_then(in_file).is_some());
+    // Snippets of a connection missing from the file, or needing a newer
+    // version, are never imported.
+    let per_connection = file.snippets.iter().filter(|s| {
+        s.connection_id
+            .and_then(in_file)
+            .is_some_and(|c| c.auth != AuthMethod::Unknown)
+    });
     ImportPreview {
         rows,
         groups_new: count(names.len() - reused),
@@ -284,16 +312,19 @@ pub fn plan(
                 Some(saved.id)
             })
         });
-        let mut forwards = c.forwards.clone();
-        // A shared file must not plant forwards that start on connect.
-        forwards.iter_mut().for_each(|f| f.set_auto_start(false));
-        connections.push(Connection {
+        let mut connection = Connection {
             id,
             group_id,
             jump_via,
-            forwards,
             ..c.clone()
-        });
+        };
+        strip_unknown(&mut connection)?;
+        // A shared file must not plant forwards that start on connect.
+        connection
+            .forwards
+            .iter_mut()
+            .for_each(|f| f.set_auto_start(false));
+        connections.push(connection);
     }
     let snippets = file
         .snippets
@@ -321,6 +352,7 @@ pub fn plan(
 mod tests {
     use super::*;
     use crate::model::{AuthMethod, ConnIcon, ForwardRule, TagColor, expand_home};
+    use crate::store::ConnectionStore;
     use std::cell::RefCell;
     use std::path::PathBuf;
 
@@ -338,7 +370,6 @@ mod tests {
             color: None,
             icon: None,
             notes: None,
-            extra: toml::Table::new(),
         }
     }
 
@@ -347,7 +378,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: "Prod".into(),
             color: None,
-            extra: toml::Table::new(),
         };
         let mut a = conn("a", AuthMethod::Password { save: true });
         a.group_id = Some(group.id);
@@ -365,7 +395,6 @@ mod tests {
             text: "ls".into(),
             run: true,
             connection_id: Some(b.id),
-            extra: toml::Table::new(),
         };
         let library = Library {
             groups: vec![group],
@@ -375,18 +404,14 @@ mod tests {
         (library, vec![snippet])
     }
 
-    fn future() -> toml::Table {
-        let mut t = toml::Table::new();
-        t.insert("futuro".into(), 1.into());
-        t
-    }
-
     #[test]
     fn roundtrip_keeps_content() {
         let (library, snippets) = sample();
-        let text = export(&library, &snippets, "2026-10-30T10:00:00Z").unwrap();
+        let text = export(&library, &snippets, "2026-10-30T10:00:00Z")
+            .unwrap()
+            .0;
         assert!(text.contains("format = \"pylentra-export\""));
-        assert!(text.contains("version = 1"));
+        assert!(text.contains("version = 2"));
         let file = parse(&text).unwrap();
         assert_eq!(file.exported_at, "2026-10-30T10:00:00Z");
         assert_eq!(file.groups, library.groups);
@@ -395,13 +420,20 @@ mod tests {
     }
 
     #[test]
-    fn extra_fields_and_secrets_are_not_exported() {
-        let (mut library, mut snippets) = sample();
-        library.groups[0].extra = future();
-        library.connections[0].extra = future();
-        snippets[0].extra = future();
-        let text = export(&library, &snippets, "now").unwrap();
-        assert!(!text.contains("futuro"));
+    fn unknown_fields_and_secrets_are_not_exported() {
+        let d = tempfile::TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let id = Uuid::new_v4();
+        std::fs::write(
+            &path,
+            format!(
+                "version = 3\nfuturo = 1\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nfuturo_c = 1\nauth = {{ type = \"Password\", save = true, futuro_a = 1 }}\n"
+            ),
+        )
+        .unwrap();
+        let (store, _) = ConnectionStore::load(path).unwrap();
+        let text = export(store.library(), &[], "now").unwrap().0;
+        assert!(!text.contains("futuro"), "{text}");
         assert!(!text.contains("password ="));
     }
 
@@ -430,10 +462,10 @@ mod tests {
 
     #[test]
     fn version_is_checked_before_the_rest() {
-        let text = "format = \"pylentra-export\"\nversion = 2\n[[connections]]\nfuturo = 1\n";
+        let text = "format = \"pylentra-export\"\nversion = 3\n[[connections]]\nfuturo = 1\n";
         assert!(matches!(
             parse(text),
-            Err(CoreError::UnsupportedVersion { found: 2 })
+            Err(CoreError::UnsupportedVersion { found: 3 })
         ));
     }
 
@@ -444,7 +476,7 @@ mod tests {
             name: "b".into(),
             ..a.clone()
         };
-        let text = export(&lib(vec![], vec![a, b]), &[], "now").unwrap();
+        let text = export(&lib(vec![], vec![a, b]), &[], "now").unwrap().0;
         assert!(matches!(
             parse(&text),
             Err(CoreError::InvalidInput { field, reason })
@@ -486,7 +518,6 @@ mod tests {
             id: Uuid::new_v4(),
             name: name.into(),
             color: None,
-            extra: toml::Table::new(),
         }
     }
 
@@ -497,7 +528,6 @@ mod tests {
             text: "ls".into(),
             run: false,
             connection_id,
-            extra: toml::Table::new(),
         }
     }
 
@@ -561,6 +591,8 @@ mod tests {
                 network_key: None,
                 jump: None,
                 forwards: vec![],
+                needs_newer: false,
+                forwards_left_out: 0,
             }
         );
         assert_eq!(*seen.borrow(), vec![expand_home(Path::new("~/k"))]);
@@ -599,6 +631,14 @@ mod tests {
         let p = preview(&f, &lib(vec![group("A")], vec![]), |_| true);
         assert_eq!((p.groups_new, p.groups_reused), (1, 1));
         assert_eq!((p.snippets_global, p.snippets_per_connection), (2, 1));
+    }
+
+    #[test]
+    fn preview_skips_snippets_of_connections_that_need_newer() {
+        let c = conn("c", AuthMethod::Unknown);
+        let f = file(vec![], vec![c.clone()], vec![snippet("on c", Some(c.id))]);
+        let p = preview(&f, &lib(vec![], vec![]), |_| true);
+        assert_eq!(p.snippets_per_connection, 0);
     }
 
     #[test]
@@ -641,7 +681,7 @@ mod tests {
     fn plan_remaps_every_reference() {
         let (library, mut snippets) = sample();
         snippets.push(snippet("global", None));
-        let text = export(&library, &snippets, "now").unwrap();
+        let text = export(&library, &snippets, "now").unwrap().0;
         let f = parse(&text).unwrap();
         let p = plan(&f, &all(&f), &Library::default()).unwrap();
         let old: Vec<Uuid> = f
@@ -820,7 +860,7 @@ mod tests {
         a.color = Some(TagColor::Teal);
         a.icon = Some(ConnIcon::Web);
         snippets.push(snippet("global", None));
-        let text = export(&library, &snippets, "now").unwrap();
+        let text = export(&library, &snippets, "now").unwrap().0;
         let f = parse(&text).unwrap();
         let p = plan(&f, &all(&f), &Library::default()).unwrap();
         assert_eq!(
@@ -849,5 +889,85 @@ mod tests {
         }
         assert_eq!(p.connections.len(), 2);
         assert_eq!(p.snippets.len(), 2);
+    }
+
+    const LOCAL: ForwardRule = ForwardRule::Dynamic {
+        bind_host: String::new(),
+        bind_port: 1080,
+        auto_start: false,
+    };
+
+    #[test]
+    fn export_leaves_unknown_parts_out() {
+        let fido = conn("fido", AuthMethod::Unknown);
+        let mut kept = conn("kept", AuthMethod::Agent);
+        kept.jump_via = Some(fido.id);
+        kept.forwards = vec![LOCAL, ForwardRule::Unknown];
+        let mut gone = fido.clone();
+        // Forwards of a left-out connection are not counted again.
+        gone.forwards = vec![ForwardRule::Unknown];
+        let snippets = [snippet("on fido", Some(fido.id)), snippet("global", None)];
+        let library = lib(vec![], vec![gone, kept.clone()]);
+        let (text, left_out) = export(&library, &snippets, "now").unwrap();
+        assert_eq!(left_out, 2);
+        assert!(
+            !text.contains("Unknown") && !text.contains("Fido"),
+            "{text}"
+        );
+        let f = parse(&text).unwrap();
+        assert_eq!(f.version, 2);
+        kept.forwards = vec![LOCAL];
+        assert_eq!(f.connections, [kept]);
+        assert_eq!(f.snippets, snippets[1..]);
+    }
+
+    const NEWER: &str = r#"
+format = "pylentra-export"
+version = 2
+exported_at = "now"
+
+[[connections]]
+id = "00000000-0000-0000-0000-000000000001"
+name = "fido"
+host = "h"
+username = "u"
+auth = { type = "Fido", key = "k" }
+
+[[connections]]
+id = "00000000-0000-0000-0000-000000000002"
+name = "udp"
+host = "h"
+username = "u"
+auth = { type = "Agent" }
+
+[[connections.forwards]]
+type = "Udp"
+bind_port = 53
+"#;
+
+    #[test]
+    fn newer_export_is_previewed_not_imported() {
+        let f = parse(NEWER).unwrap();
+        let rows = preview(&f, &Library::default(), |_| true).rows;
+        let flags: Vec<_> = rows
+            .iter()
+            .map(|r| (r.needs_newer, r.forwards_left_out))
+            .collect();
+        assert_eq!(flags, [(true, 0), (false, 1)]);
+        assert!(matches!(
+            plan(&f, &[rows[0].id], &Library::default()),
+            Err(CoreError::NeedsNewer)
+        ));
+        let p = plan(&f, &[rows[1].id], &Library::default()).unwrap();
+        assert_eq!(p.connections[0].auth, AuthMethod::Agent);
+        assert_eq!(p.connections[0].forwards, []);
+    }
+
+    #[test]
+    fn export_v1_still_imports() {
+        let text = NEWER.replace("version = 2", "version = 1");
+        let f = parse(&text).unwrap();
+        let p = plan(&f, &[f.connections[1].id], &Library::default()).unwrap();
+        assert_eq!(p.connections[0].name, "udp");
     }
 }

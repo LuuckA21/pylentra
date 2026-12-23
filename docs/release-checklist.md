@@ -161,7 +161,7 @@ cover it.
    is already present and unticked, so the preview offers nothing new and
    "Import (0)" is disabled (unless some were deleted in between). Ticking
    them anyway imports copies with new ids, with no clash.
-8. Edit a copy of the file so it says `version = 2`: importing it is refused
+8. Edit a copy of the file so it says `version = 3`: importing it is refused
    with a message about a newer version, and the preview does not open. A
    file that is not a Pylentra export (a random `.toml`) is refused too.
 9. Cancel the "Save as" dialog, and cancel the "Open" dialog: nothing happens
@@ -327,6 +327,8 @@ cover it.
 
 ## Downgrade to 0.1.x
 
+This and the other downgrade sections below use libraries never saved by 0.11 or later.
+
 1. Get a 0.1.x build from GitHub Releases (v0.1.1). Use a 0.2 library that
    includes an Automatic connection (a saved quick connect, or an imported
    host without `IdentityFile`), and back up `connections.toml` first: Linux
@@ -368,6 +370,17 @@ cover it.
    example `futuro = 1`), and to `snippets.toml` and `settings.toml`.
 2. Start the app and change something (edit a connection, a snippet and a
    setting): the invented fields are still in the three files.
+
+## Saved files
+
+1. Back up a library saved by 0.10 (same folders as for 0.1.x above) and open
+   it in the new version: every connection, group, snippet and setting is
+   there.
+2. Edit a connection and a snippet, then open the library in 0.10: both files
+   are read-only and unchanged.
+3. In the new version, with the app closed, edit `connections.toml` by hand: in
+   one connection's `[connections.auth]` table set `type = "Fido"`. Start the
+   app: the connection shows "Requires a newer version of Pylentra".
 
 ## Security checks
 
@@ -413,3 +426,15 @@ devtools).
    working.
 5. Offline start: no banner and no error shown.
 6. Download the assets and verify them with `sha256sum -c SHA256SUMS.txt`.
+
+## After publishing
+
+1. Add the released version's files to the compatibility tests, after fetching
+   its tag:
+
+   ```sh
+   crates/pylentra-core/tests/fixtures/compat/generate.sh vX.Y.Z
+   ```
+
+   Then raise the folder counts in `crates/pylentra-core/tests/compat_files.rs`,
+   run `cargo test --workspace` and commit both.

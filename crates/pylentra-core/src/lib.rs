@@ -5,6 +5,7 @@
 
 pub mod error;
 pub mod export;
+mod keep;
 pub mod known_hosts;
 pub mod model;
 pub(crate) mod pattern;

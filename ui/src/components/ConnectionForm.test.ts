@@ -362,3 +362,153 @@ test("a saved Dynamic rule opens as a SOCKS row without destination fields", () 
   expect(screen.getByLabelText("Bind address")).toBeTruthy();
   expect(screen.queryByLabelText("Destination port")).toBeNull();
 });
+
+test("saving keeps the auth and forwards this version does not know", async () => {
+  const connection: Connection = {
+    id: "c",
+    name: "n",
+    group_id: null,
+    host: "h",
+    port: 22,
+    username: "u",
+    auth: { type: "Unknown" },
+    jump_via: null,
+    forwards: [{ type: "Unknown" }],
+  };
+  render(ConnectionForm, { connection, onsaved: vi.fn(), oncancel: vi.fn() });
+  await save();
+  await waitFor(() => expect(api.connectionSave).toHaveBeenCalled());
+  const [c] = vi.mocked(api.connectionSave).mock.calls[0];
+  expect(c.auth).toEqual({ type: "Unknown" });
+  expect(c.forwards).toEqual([{ type: "Unknown" }]);
+});
+
+const saved = (id: string, extra: Partial<Connection> = {}): Connection => ({
+  id,
+  name: id,
+  group_id: null,
+  host: "example.com",
+  port: 22,
+  username: "luca",
+  auth: { type: "Agent" },
+  jump_via: null,
+  forwards: [],
+  ...extra,
+});
+
+const jumpOptions = () =>
+  [...(screen.getByLabelText("Connect through") as HTMLSelectElement).options]
+    .map((o) => o.value)
+    .filter(Boolean);
+
+test("a connection that needs a newer version is not offered as jump host", () => {
+  library.connections = [
+    saved("old"),
+    saved("newer", { auth: { type: "Unknown" } }),
+  ];
+  setup();
+  expect(jumpOptions()).toEqual(["old"]);
+});
+
+test("a jump host already set is kept even if it needs a newer version", async () => {
+  library.connections = [saved("newer", { auth: { type: "Unknown" } })];
+  render(ConnectionForm, {
+    connection: saved("web", { jump_via: "newer" }),
+    onsaved: vi.fn(),
+    oncancel: vi.fn(),
+  });
+  expect(jumpOptions()).toEqual(["newer"]);
+  await save();
+  await waitFor(() => expect(api.connectionSave).toHaveBeenCalled());
+  expect(vi.mocked(api.connectionSave).mock.calls[0][0].jump_via).toBe("newer");
+});
+
+test("an unknown forward cannot be edited or removed and keeps its place", async () => {
+  const local = {
+    type: "Local",
+    bind_host: "127.0.0.1",
+    bind_port: 5432,
+    dest_host: "db",
+    dest_port: 5432,
+    auto_start: false,
+  } as const;
+  render(ConnectionForm, {
+    connection: saved("web", { forwards: [{ type: "Unknown" }, local] }),
+    onsaved: vi.fn(),
+    oncancel: vi.fn(),
+  });
+  expect(screen.getByText("Requires a newer version of Pylentra")).toBeTruthy();
+  // Only the known rule has fields and a Remove button.
+  expect(screen.getAllByLabelText("Bind port")).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+  await save();
+  await waitFor(() => expect(api.connectionSave).toHaveBeenCalled());
+  expect(vi.mocked(api.connectionSave).mock.calls[0][0].forwards).toEqual([
+    { type: "Unknown" },
+    local,
+  ]);
+});
+
+const unknown = { type: "Unknown" } as const;
+const known = {
+  type: "Local",
+  bind_host: "127.0.0.1",
+  bind_port: 5432,
+  dest_host: "db",
+  dest_port: 5432,
+  auto_start: false,
+} as const;
+
+const editBetweenUnknown = () =>
+  render(ConnectionForm, {
+    connection: saved("web", { forwards: [unknown, known, unknown] }),
+    onsaved: vi.fn(),
+    oncancel: vi.fn(),
+  });
+const savedForwards = async () => {
+  await save();
+  await waitFor(() => expect(api.connectionSave).toHaveBeenCalled());
+  return vi.mocked(api.connectionSave).mock.calls[0][0].forwards;
+};
+
+test("unknown forwards are numbered by position, like the others", () => {
+  editBetweenUnknown();
+  for (const name of ["Port forward 1", "Local forward 2", "Port forward 3"])
+    expect(screen.getByRole("group", { name })).toBeTruthy();
+});
+
+test("removing the known forward keeps both unknown ones", async () => {
+  editBetweenUnknown();
+  await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(await savedForwards()).toEqual([unknown, unknown]);
+});
+
+test("an added forward goes after the unknown ones", async () => {
+  editBetweenUnknown();
+  await fireEvent.click(screen.getByRole("button", { name: "+ SOCKS" }));
+  expect(await savedForwards()).toEqual([
+    unknown,
+    known,
+    unknown,
+    {
+      type: "Dynamic",
+      bind_host: "127.0.0.1",
+      bind_port: 1080,
+      auto_start: false,
+    },
+  ]);
+});
+
+test("a kept jump host that needs a newer version says so", () => {
+  library.connections = [saved("newer", { auth: { type: "Unknown" } })];
+  render(ConnectionForm, {
+    connection: saved("web", { jump_via: "newer" }),
+    onsaved: vi.fn(),
+    oncancel: vi.fn(),
+  });
+  expect(
+    screen.getByRole("option", {
+      name: "newer (Requires a newer version of Pylentra)",
+    }),
+  ).toBeTruthy();
+});

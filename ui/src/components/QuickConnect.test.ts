@@ -13,6 +13,7 @@ const conn = (id: string, name: string) =>
     host: `${name}.example.com`,
     port: 22,
     username: "luca",
+    auth: { type: "Agent" },
   }) as Connection;
 
 beforeEach(() => {
@@ -88,5 +89,22 @@ test("with onquick, the typed target goes to onquick instead of a new tab", asyn
   await type("u@h");
   await fireEvent.keyDown(field(), { key: "Enter" });
   expect(onquick).toHaveBeenCalledWith({ user: "u", host: "h", port: 22 });
+  expect(sessions.tabs).toHaveLength(0);
+});
+
+test("a suggestion that needs a newer version says so and does not open", async () => {
+  library.connections = [
+    { ...conn("a", "web"), auth: { type: "Unknown" } } as Connection,
+  ];
+  const onopen = vi.fn();
+  render(QuickConnect, { onopen });
+  await type("web");
+  const option = screen.getAllByRole("option")[0];
+  expect(option.textContent).toContain("Requires a newer version of Pylentra");
+  expect(option.getAttribute("aria-disabled")).toBe("true");
+  await fireEvent.click(option);
+  await fireEvent.keyDown(field(), { key: "ArrowDown" });
+  await fireEvent.keyDown(field(), { key: "Enter" });
+  expect(onopen).not.toHaveBeenCalled();
   expect(sessions.tabs).toHaveLength(0);
 });

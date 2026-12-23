@@ -1,3 +1,4 @@
+import type { Connection } from "./bindings/Connection";
 import type { ForwardRule } from "./bindings/ForwardRule";
 import type { MessageKey } from "./i18n";
 
@@ -11,6 +12,12 @@ export type ForwardDraft = {
   auto_start: boolean;
 };
 
+export type KnownRule = Exclude<ForwardRule, { type: "Unknown" }>;
+export const isKnown = (r: ForwardRule): r is KnownRule => r.type !== "Unknown";
+
+// Its auth is one this version does not know: it cannot be opened or edited.
+export const needsNewer = (c: Connection) => c.auth.type === "Unknown";
+
 // Client-side mirror of Connection::validate and ForwardRule::validate in
 // crates/pylentra-core/src/model.rs. Keys are the field names the core reports.
 export type Draft = {
@@ -18,7 +25,8 @@ export type Draft = {
   host: string;
   port: number | null;
   username: string;
-  forwards: ForwardDraft[];
+  // null: a rule this version does not know; it keeps its place.
+  forwards: (ForwardDraft | null)[];
 };
 
 // A number field's value; empty is null, so it fails as a port.
@@ -80,6 +88,7 @@ export function validate(d: Draft): Record<string, MessageKey> {
     if (!d[f].trim()) errors[f] = "form.error.required";
   if (!validPort(d.port)) errors.port = "form.error.port";
   d.forwards.forEach((r, i) => {
+    if (!r) return;
     if (r.type !== "Remote" && !isIp(r.bind_host))
       errors[`forwards[${i}].bind_host`] = "form.error.ip";
     if (!validPort(r.bind_port))

@@ -4,7 +4,20 @@ All notable changes to Pylentra are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-23
+
+From this version on, saved files stay compatible (issue #33). The format of connections, snippets and exports changes, so going back to 0.10 or older becomes read-only: those versions do not change your connections or snippets, show an empty library if a file holds a type they do not know, refuse exports from this version, and may reset settings they do not know; if they cannot read the settings file at all, they reset every setting and keep the old file aside.
+
+### Added
+
+- A connection whose login type comes from a newer version is listed with "Requires a newer version of Pylentra": it can be moved or deleted, not opened, edited or duplicated.
+- A port forward of a type from a newer version is shown with the same label and never starts; the rest of the connection works.
+- Exports leave out connections and port forwards of an unknown type and say how many; snippets of a left-out connection, and details this version does not know, are not exported either. Imports show such connections as not selectable and leave such forwards out, with a note.
+
+### Changed
+
+- Saved connections are now format version 4, snippets version 2 and exports version 2, and these stay the same from 0.11 through all of 1.x. Files from older versions still open without losing anything.
+- Saving keeps fields, colors, icons, themes and types this version does not know, unless you change that very value. One exception: port forwards have no fixed identity in the file. If a single save replaces one, or edits one and also adds or removes another, data a newer version stored in them can, in rare cases, be lost or move from one to the other.
 
 ### Security
 
