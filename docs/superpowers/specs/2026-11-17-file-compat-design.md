@@ -101,14 +101,18 @@ The user decided all three in this conversation.
   - The UI shows the label: add a UI test.
 - **Implementation.** The exact serde technique for the unknown variant (custom `Deserialize`, or `#[serde(untagged)]` fallback around the tagged enum) and the names of the new variants and error code.
 
-## Builder calls (made by Claude after the builder check; the user can correct them)
+## Changes found while planning (these replace what is above where they differ)
 
-- **Unknown fields inside known variants are in scope.** A newer 1.x adding a field to a known auth or forward variant (say `Local.bind_interface`) must survive an older 1.x too: each `AuthMethod` and `ForwardRule` variant gets its own preserved `extra`, owned by the store like the existing `extra` tables. The promise is "nothing you did not understand is dropped", at every level.
-- **The store owns all raw data.** Unknown variants and per-variant `extra` stay in the store as TOML; the UI only sees a marker (and the type name for display). Whatever the UI sends back for them is ignored, exactly as the existing `extra` handling does. Editing a connection that has an unknown forward never touches that forward; it is shown read-only in the editor and kept.
-- **Export.** Unknown variants travel in the export (they are part of the connection); top-level and per-item `extra` stay excluded from exports as today (deliberate current behaviour, `without_extra`). Import keeps unknown variants as unknown.
-- **Fixtures.** Every tag `v0.1.0`…`v0.10.0` is covered. A generator is built with that tag's own locked dependencies and its declared `rust-version` toolchain; if a tag still cannot be built, its fixture is written by hand from that tag's code and the fixture README says so. Byte-identical outputs may be deduplicated.
-- **Unknown theme values in the settings screen** show the default as selected, with no extra hint (settings are cosmetic); choosing a value overwrites the stored one. The rule is per field. The TS type of the three fields stays the known union; the raw string lives only in the store.
-- **Connections with an unknown auth type** cannot be duplicated and cannot be picked as a jump host in the editor; a chain that already goes through one fails with the "requires a newer version" error.
+Points 2 and 3 change behaviour the user had approved: they need the user's OK with the plan.
+
+1. **One mechanism instead of raw data in every type.** Each store keeps the file's raw TOML. On save it writes the raw value wherever the user changed nothing, and the new value where they did (a three-way merge: loaded file, live library, new library). It covers unknown fields and values at every level, including fields inside known auth and forward types, colors, icons and themes. The existing `extra` tables, which only covered unknown fields, are removed. Unknown types become a plain `Unknown` marker. A throwaway prototype confirmed it, dates and `nan` included.
+2. **Unknown types do not travel in exports.** An imported forward must never start by itself (0.9.0 security fix), and an older version cannot switch off a forward type it does not understand: it would start after an update. So an export leaves out connections with an unknown auth type and unknown forwards, and says how many. An import shows a newer export's unknown connections as not selectable and leaves its unknown forwards out, with a note.
+3. **A 0.x never writes a 1.x file, but may show it empty.** If the file holds a value the 0.x does not know, that version cannot read it and shows an empty, read-only library. Nothing is lost on disk. The README says so.
+4. **Colors and icons too.** An unknown color or icon is shown as none today and lost on the next save. The merge keeps it.
+5. **Labels carry no type name.** The marker reaching the UI has no name for the unknown type; the label is generic.
+6. **Duplicating** a connection with an unknown auth type is disabled. Duplicating one with an unknown forward copies everything but that forward.
+7. **Picking the default again.** With an unknown theme saved, choosing the default theme changes nothing, since it already looks selected; choosing another one replaces it.
+8. **Fixtures.** One generator source builds against every tag: `v0.1.0` and `v0.7.0` were tried and both build with today's toolchain, in about 90 seconds each.
 
 ## Release
 
