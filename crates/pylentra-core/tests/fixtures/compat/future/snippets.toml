@@ -1,0 +1,9 @@
+version = 2
+sort = "name"
+
+[[snippets]]
+id = "00000000-0000-4000-8000-000000000201"
+name = "uptime"
+text = "uptime"
+run = true
+shortcut = "ctrl+1"
