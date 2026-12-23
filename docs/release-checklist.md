@@ -327,6 +327,8 @@ cover it.
 
 ## Downgrade to 0.1.x
 
+This and the other downgrade sections below use libraries never saved by 0.11 or later.
+
 1. Get a 0.1.x build from GitHub Releases (v0.1.1). Use a 0.2 library that
    includes an Automatic connection (a saved quick connect, or an imported
    host without `IdentityFile`), and back up `connections.toml` first: Linux
@@ -374,8 +376,8 @@ cover it.
 1. Back up a library saved by 0.10 (same folders as for 0.1.x above) and open
    it in the new version: every connection, group, snippet and setting is
    there.
-2. Change something, then open the library in 0.10: it is read-only and
-   `connections.toml` and `snippets.toml` are not modified.
+2. Edit a connection and a snippet, then open the library in 0.10: both files
+   are read-only and unchanged.
 3. In the new version, with the app closed, edit `connections.toml` by hand: in
    one connection's `[connections.auth]` table set `type = "Fido"`. Start the
    app: the connection shows "Requires a newer version of Pylentra".

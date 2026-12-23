@@ -6,18 +6,18 @@ All notable changes to Pylentra are documented here. The format follows
 
 ## [0.11.0] - 2026-12-23
 
-From this version on, saved files stay compatible (issue #33). The format of connections, snippets and exports changes, so going back to 0.10 or older becomes read-only: those versions do not change your connections or snippets, show an empty library if a file holds a type they do not know, refuse exports from this version, and may reset your settings, keeping the old file aside.
+From this version on, saved files stay compatible (issue #33). The format of connections, snippets and exports changes, so going back to 0.10 or older becomes read-only: those versions do not change your connections or snippets, show an empty library if a file holds a type they do not know, refuse exports from this version, and may reset some or all of the settings they do not know, keeping the old settings file aside only when they cannot read it at all.
 
 ### Added
 
 - A connection whose login type comes from a newer version is listed with "Requires a newer version of Pylentra": it can be moved or deleted, not opened, edited or duplicated.
 - A port forward of a type from a newer version is shown with the same label and never starts; the rest of the connection works.
-- Exports leave out connections and port forwards of an unknown type and say how many; imports show such connections as not selectable and leave such forwards out, with a note.
+- Exports leave out connections and port forwards of an unknown type and say how many; snippets of a left-out connection, and details this version does not know, are not exported either. Imports show such connections as not selectable and leave such forwards out, with a note.
 
 ### Changed
 
-- Saved connections are now format version 4, snippets version 2 and exports version 2, and these stay the same for all of 1.x. Files from older versions still open without losing anything.
-- Saving keeps fields, colors, icons, themes and types this version does not know, unless you change that item. One exception: if a single save edits one port forward and removes a very similar one, or replaces one with another of the same type, data from a newer version inside that forward can be lost or move to the other one.
+- Saved connections are now format version 4, snippets version 2 and exports version 2, and these stay the same from 0.11 through all of 1.x. Files from older versions still open without losing anything.
+- Saving keeps fields, colors, icons, themes and types this version does not know, unless you change that very value. One exception: if a single save edits a port forward and also removes or replaces another one, data a newer version stored in the edited forward can be lost or move to the other one.
 
 ### Security
 

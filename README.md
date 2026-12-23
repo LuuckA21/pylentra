@@ -44,24 +44,27 @@ Your connections, snippets and settings are saved in files, and these rules
 cover moving between versions:
 
 - A newer version opens the files of older ones without losing anything.
-- From 0.11 on, within 1.x, an older version can also edit files saved by a
-  newer one. What it does not know is written back unchanged, unless you change
-  that item. A connection whose login type it does not know is listed as
-  "Requires a newer version of Pylentra": you can move or delete it, but not
-  open, edit or duplicate it. A port forward of an unknown type never starts
-  and carries the same label; the rest of the connection works.
-- One exception: if in a single save you edit one port forward and remove a
-  very similar one, or replace a forward with another of the same type, data a
-  newer version stored in that forward can be lost or move to the other one.
+- From 0.11 on, up to and including all 1.x releases, an older version can also
+  edit files saved by a newer one. What it does not know is written back
+  unchanged, unless you change that very value. A connection whose login type it
+  does not know is listed as "Requires a newer version of Pylentra": you can
+  move or delete it, but not open, edit or duplicate it. A port forward of an
+  unknown type never starts and carries the same label; the rest of the
+  connection works.
+- One exception: if a single save edits a port forward and also removes or
+  replaces another one, data a newer version stored in the edited forward can be
+  lost or move to the other one.
 - An export leaves out connections and port forwards of an unknown type and
-  says how many. An import shows such connections as not selectable, and
-  leaves such forwards out with a note.
+  says how many. The snippets of a left-out connection, and details this version
+  does not know, are not exported either. An import shows such connections as
+  not selectable, and leaves such forwards out with a note.
 - 0.10 and older open connections and snippets saved by 0.11 or later
   read-only, without changing them, and refuse their exports. If a file holds a
-  type they do not know, they show an empty library. They may reset your
-  settings, keeping the old settings file aside.
-- A file saved in the format of a future 2.0 opens read-only, and its exports
-  are refused.
+  type they do not know, they show an empty library. They may reset some or all
+  of the settings they do not know, and keep the old settings file aside only
+  when they cannot read it at all.
+- A file saved in the format of a future 2.0 opens read-only, and may show an
+  empty library. Its exports are refused.
 
 ## Known limitations
 

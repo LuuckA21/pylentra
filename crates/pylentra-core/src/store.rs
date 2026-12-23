@@ -697,6 +697,34 @@ mod tests {
         assert_eq!(again.library().version, 4);
     }
 
+    #[test]
+    fn edited_forward_keeps_unknown_keys_when_one_is_added() {
+        let (d, mut s, id) = loaded(
+            "auth = { type = \"Agent\" }\nforwards = [{ type = \"Dynamic\", bind_host = \"::1\", bind_port = 1080, auto_start = false, label = \"db\" }]\n",
+        );
+        let mut c = s.get(id).unwrap().clone();
+        c.forwards = vec![
+            ForwardRule::Dynamic {
+                bind_host: "::1".into(),
+                bind_port: 1081,
+                auto_start: true,
+            },
+            ForwardRule::Local {
+                bind_host: "127.0.0.1".into(),
+                bind_port: 8080,
+                dest_host: "d".into(),
+                dest_port: 80,
+                auto_start: false,
+            },
+        ];
+        s.upsert_connection(c).unwrap();
+        let t = table(&d.path().join("connections.toml"));
+        let rules = &t["connections"][0]["forwards"];
+        assert_eq!(rules[0]["bind_port"].as_integer(), Some(1081));
+        assert_eq!(rules[0]["label"].as_str(), Some("db"));
+        assert!(rules[1].get("label").is_none());
+    }
+
     fn with_future(path: &Path, id: Uuid, gid: Uuid) {
         fs::write(
             path,

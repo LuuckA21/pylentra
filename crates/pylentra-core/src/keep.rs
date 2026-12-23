@@ -66,12 +66,13 @@ fn keep_table(ours: Table, base: &Table, raw: &Table) -> Table {
 /// Which base item the new one at a place comes from.
 type Pick<'a> = dyn Fn(usize, &Value, &[bool]) -> Option<usize> + 'a;
 
-// shortcut: without an `id`, a rule replaced by another of the same type in one save may
-// inherit the old one's unknown keys, and an edited rule may lose its own when a removed one
-// is equally close; only an identity in the file could tell them apart.
+// shortcut: without an `id`, with a removal or a replacement in the same save, an edited rule
+// can lose its unknown keys or get those of the other one; only an identity in the file could
+// tell them apart.
 
 fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
-    let same_len = ours.len() == base.len();
+    // The form only appends, so with nothing removed the old places still line up.
+    let none_removed = ours.len() >= base.len();
     let mut used = vec![false; base.len()];
     let mut from: Vec<Option<usize>> = vec![None; ours.len()];
     // Each pass covers every item before the next, so a weaker match never takes a stronger one.
@@ -91,7 +92,9 @@ fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
         (0..base.len()).find(|&i| !used[i] && base[i].get("id") == Some(id))
     });
     pass(&|_, o, used| closest(o, base, used));
-    pass(&|place, o, used| (o.get("id").is_none() && same_len && !used[place]).then_some(place));
+    pass(&|place, o, used| {
+        (o.get("id").is_none() && none_removed && used.get(place) == Some(&false)).then_some(place)
+    });
     ours.into_iter()
         .zip(from)
         .map(|(o, from)| match from {
@@ -306,6 +309,29 @@ mod tests {
             f.push(new_rule());
         });
         assert_eq!(got, [Some(1), Some(2), None]);
+    }
+
+    #[test]
+    fn mostly_edited_forward_survives_an_addition() {
+        let got = forwards_after(1, |f| {
+            let ForwardRule::Dynamic {
+                bind_port,
+                auto_start,
+                ..
+            } = &mut f[0]
+            else {
+                panic!("not Dynamic");
+            };
+            (*bind_port, *auto_start) = (7, true);
+            f.push(ForwardRule::Local {
+                bind_host: "127.0.0.1".into(),
+                bind_port: 8080,
+                dest_host: "d".into(),
+                dest_port: 80,
+                auto_start: false,
+            });
+        });
+        assert_eq!(got, [Some(1), None]);
     }
 
     #[test]
