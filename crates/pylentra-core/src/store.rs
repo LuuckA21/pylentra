@@ -745,6 +745,30 @@ mod tests {
     }
 
     #[test]
+    fn failed_write_changes_nothing() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let (id, gid) = (Uuid::new_v4(), Uuid::new_v4());
+        with_future(&path, id, gid);
+        let (mut s, _) = ConnectionStore::load(path.clone()).unwrap();
+        let before = s.library().clone();
+        // A directory in the way makes the rename fail.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(
+            s.delete_connection(id, &MemorySecretStore::default())
+                .is_err()
+        );
+        assert_eq!(s.library(), &before);
+        fs::remove_dir(&path).unwrap();
+        s.upsert_connection(conn("x")).unwrap();
+        assert_eq!(
+            table(&path)["connections"][0]["futuro_c"].as_integer(),
+            Some(1)
+        );
+    }
+
+    #[test]
     fn delete_drops_unknown_fields() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("connections.toml");

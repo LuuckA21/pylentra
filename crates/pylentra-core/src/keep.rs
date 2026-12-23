@@ -2,6 +2,7 @@
 //! the raw table it loaded and merges it three ways with the live and the new data.
 
 use serde::Serialize;
+use std::cmp::Reverse;
 use toml::{Table, Value};
 
 /// What to write when `live` becomes `new` and `live` was read from `raw`.
@@ -62,31 +63,34 @@ fn keep_table(ours: Table, base: &Table, raw: &Table) -> Table {
     out
 }
 
+/// Which base item the new one at a place comes from.
+type Pick<'a> = dyn Fn(usize, &Value, &[bool]) -> Option<usize> + 'a;
+
+// shortcut: without an `id`, a rule replaced by another of the same type in one save may
+// inherit the old one's unknown keys; only an identity in the file could tell them apart.
+
 fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
+    let same_len = ours.len() == base.len();
     let mut used = vec![false; base.len()];
-    let mut from: Vec<Option<usize>> = ours
-        .iter()
-        .map(|o| {
-            let i = (0..base.len()).find(|&i| {
-                !used[i]
-                    && match o.get("id") {
-                        Some(id) => base[i].get("id") == Some(id),
-                        None => base[i] == *o,
-                    }
-            })?;
-            used[i] = true;
-            Some(i)
-        })
-        .collect();
-    // Only after every equal item is taken: an edited item without `id` is in its old place.
-    if ours.len() == base.len() {
+    let mut from: Vec<Option<usize>> = vec![None; ours.len()];
+    // Each pass covers every item before the next, so a weaker match never takes a stronger one.
+    let mut pass = |pick: &Pick| {
         for (place, (o, from)) in ours.iter().zip(&mut from).enumerate() {
-            if from.is_none() && o.get("id").is_none() && !used[place] {
-                *from = Some(place);
-                used[place] = true;
+            if from.is_none()
+                && let Some(i) = pick(place, o, &used)
+            {
+                *from = Some(i);
+                used[i] = true;
             }
         }
-    }
+    };
+    pass(&|_, o, used| (0..base.len()).find(|&i| !used[i] && base[i] == *o));
+    pass(&|_, o, used| {
+        let id = o.get("id")?;
+        (0..base.len()).find(|&i| !used[i] && base[i].get("id") == Some(id))
+    });
+    pass(&|_, o, used| closest(o, base, used));
+    pass(&|place, o, used| (o.get("id").is_none() && same_len && !used[place]).then_some(place));
     ours.into_iter()
         .zip(from)
         .map(|(o, from)| match from {
@@ -94,6 +98,22 @@ fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
             None => o,
         })
         .collect()
+}
+
+/// For an item without `id`: the unused one of its `type` sharing the most fields, the
+/// earliest on a tie, if they are more than half.
+fn closest(o: &Value, base: &[Value], used: &[bool]) -> Option<usize> {
+    let o = o.as_table().filter(|o| !o.contains_key("id"))?;
+    let fields = || o.iter().filter(|(k, _)| *k != "type");
+    (0..base.len())
+        .filter(|&i| !used[i] && base[i].get("type") == o.get("type"))
+        .map(|i| {
+            let same = fields().filter(|(k, v)| base[i].get(k.as_str()) == Some(*v));
+            (same.count(), i)
+        })
+        .filter(|&(same, _)| same * 2 > fields().count())
+        .max_by_key(|&(same, i)| (same, Reverse(i)))
+        .map(|(_, i)| i)
 }
 
 #[cfg(test)]
@@ -244,12 +264,101 @@ mod tests {
         });
         assert_eq!(hints(&removed), [Some(2)]);
         // The new first rule must not take the place of the one that moved down.
-        let moved = save(&forwards(), |l| {
+        let moved = save(&distinct(2), |l| {
             let rules = &mut l.connections[0].forwards;
             rules[1] = rules[0].clone();
-            port(&mut rules[0], 9);
+            rules[0] = new_rule();
         });
         assert_eq!(hints(&moved), [None, Some(1)]);
+    }
+
+    /// Forwards unlike each other: rule `n` has host `::n`, port `n` and `hint = n`.
+    fn distinct(count: u16) -> String {
+        let rules: String = (1..=count)
+            .map(|n| {
+                format!(
+                    "[[connections.forwards]]\ntype = \"Dynamic\"\nbind_host = \"::{n}\"\nbind_port = {n}\nauto_start = false\nhint = {n}\n"
+                )
+            })
+            .collect();
+        file(&[conn(1, "a", &(AGENT.to_string() + &rules))])
+    }
+
+    fn new_rule() -> ForwardRule {
+        ForwardRule::Dynamic {
+            bind_host: "::9".into(),
+            bind_port: 9,
+            auto_start: false,
+        }
+    }
+
+    fn forwards_after(count: u16, edit: impl FnOnce(&mut Vec<ForwardRule>)) -> Vec<Option<i64>> {
+        hints(&save(&distinct(count), |l| {
+            edit(&mut l.connections[0].forwards);
+        }))
+    }
+
+    #[test]
+    fn edited_forward_survives_an_addition() {
+        let got = forwards_after(2, |f| {
+            port(&mut f[0], 7);
+            f.push(new_rule());
+        });
+        assert_eq!(got, [Some(1), Some(2), None]);
+    }
+
+    #[test]
+    fn edited_forward_survives_a_removal_after_it() {
+        let got = forwards_after(2, |f| {
+            port(&mut f[0], 7);
+            f.remove(1);
+        });
+        assert_eq!(got, [Some(1)]);
+    }
+
+    #[test]
+    fn edited_forward_survives_a_removal_before_it() {
+        let got = forwards_after(2, |f| {
+            f.remove(0);
+            port(&mut f[0], 7);
+        });
+        assert_eq!(got, [Some(2)]);
+    }
+
+    #[test]
+    fn edited_forward_keeps_its_own_after_removal_and_addition() {
+        let got = forwards_after(2, |f| {
+            f.remove(0);
+            port(&mut f[0], 7);
+            f.push(new_rule());
+        });
+        assert_eq!(got, [Some(2), None]);
+    }
+
+    #[test]
+    fn forward_with_every_field_changed_stays_in_its_place() {
+        let got = forwards_after(1, |f| {
+            f[0] = new_rule();
+            let ForwardRule::Dynamic { auto_start, .. } = &mut f[0] else {
+                panic!("not Dynamic");
+            };
+            *auto_start = true;
+        });
+        assert_eq!(got, [Some(1)]);
+    }
+
+    #[test]
+    fn changed_key_path_keeps_the_rest_of_the_key() {
+        let rest = "auth = { type = \"Key\", path = \"k\", save_passphrase = false, hint = 1 }";
+        let out = save(&file(&[conn(1, "a", rest)]), |l| {
+            l.connections[0].auth = AuthMethod::Key {
+                path: "other".into(),
+                save_passphrase: false,
+            };
+        });
+        let auth = &out["connections"][0]["auth"];
+        assert_eq!(auth["path"].as_str(), Some("other"));
+        assert_eq!(auth["hint"].as_integer(), Some(1));
     }
 
     #[test]

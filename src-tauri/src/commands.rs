@@ -860,6 +860,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((c.group_id, c.color), (None, None));
+        let g: Group =
+            serde_json::from_value(serde_json::json!({ "id": Uuid::new_v4(), "name": "g" }))
+                .unwrap();
+        assert_eq!(g.color, None);
     }
 
     #[test]

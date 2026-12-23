@@ -261,6 +261,24 @@ mod tests {
     }
 
     #[test]
+    fn repeated_id_keeps_its_own_unknown_fields() {
+        let d = TempDir::new().unwrap();
+        let (id, a, b) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let item = |conn: Uuid, n: u8| {
+            format!(
+                "[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\nconnection_id = \"{conn}\"\nfuturo_s = {n}\n"
+            )
+        };
+        fs::write(
+            d.path().join("snippets.toml"),
+            format!("version = 1\n{}{}", item(a, 1), item(b, 2)),
+        )
+        .unwrap();
+        reload(&d).remove_for_connection(a).unwrap();
+        assert_eq!(table(&d)["snippets"][0]["futuro_s"].as_integer(), Some(2));
+    }
+
+    #[test]
     fn missing_file_is_empty() {
         let (_d, s) = store();
         assert!(s.list().is_empty());
