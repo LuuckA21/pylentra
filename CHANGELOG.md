@@ -6,7 +6,7 @@ All notable changes to Pylentra are documented here. The format follows
 
 ## [0.11.0] - 2026-12-23
 
-From this version on, saved files stay compatible (issue #33). The format of connections, snippets and exports changes, so going back to 0.10 or older becomes read-only: those versions do not change your connections or snippets, show an empty library if a file holds a type they do not know, refuse exports from this version, and may reset some or all of the settings they do not know, keeping the old settings file aside only when they cannot read it at all.
+From this version on, saved files stay compatible (issue #33). The format of connections, snippets and exports changes, so going back to 0.10 or older becomes read-only: those versions do not change your connections or snippets, show an empty library if a file holds a type they do not know, refuse exports from this version, and may reset settings they do not know; if they cannot read the settings file at all, they reset every setting and keep the old file aside.
 
 ### Added
 
@@ -17,7 +17,7 @@ From this version on, saved files stay compatible (issue #33). The format of con
 ### Changed
 
 - Saved connections are now format version 4, snippets version 2 and exports version 2, and these stay the same from 0.11 through all of 1.x. Files from older versions still open without losing anything.
-- Saving keeps fields, colors, icons, themes and types this version does not know, unless you change that very value. One exception: port forwards have no fixed identity in the file. If a single save edits one and also adds, removes or replaces another, data a newer version stored in them can, in rare cases, be lost or move from one to the other.
+- Saving keeps fields, colors, icons, themes and types this version does not know, unless you change that very value. One exception: port forwards have no fixed identity in the file. If a single save replaces one, or edits one and also adds or removes another, data a newer version stored in them can, in rare cases, be lost or move from one to the other.
 
 ### Security
 

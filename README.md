@@ -52,7 +52,7 @@ cover moving between versions:
   unknown type never starts and carries the same label; the rest of the
   connection works.
 - One exception: port forwards have no fixed identity in the file. If a single
-  save edits one and also adds, removes or replaces another, data a newer
+  save replaces one, or edits one and also adds or removes another, data a newer
   version stored in them can, in rare cases, be lost or move from one to the
   other.
 - An export leaves out connections and port forwards of an unknown type and
@@ -61,11 +61,11 @@ cover moving between versions:
   not selectable, and leaves such forwards out with a note.
 - 0.10 and older open connections and snippets saved by 0.11 or later
   read-only, without changing them, and refuse their exports. If a file holds a
-  type they do not know, they show an empty library. They may reset some or all
-  of the settings they do not know, and keep the old settings file aside only
-  when they cannot read it at all.
-- A file saved in the format of a future 2.0 opens read-only, and may show an
-  empty library. Its exports are refused.
+  type they do not know, they show an empty library. They may reset settings
+  they do not know; if they cannot read the settings file at all, they reset
+  every setting and keep the old file aside.
+- A connections or snippets file saved in the format of a future 2.0 opens
+  read-only, and may show empty. Its exports are refused.
 
 ## Known limitations
 

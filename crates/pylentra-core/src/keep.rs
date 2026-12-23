@@ -66,12 +66,13 @@ fn keep_table(ours: Table, base: &Table, raw: &Table) -> Table {
 /// Which base item the new one at a place comes from.
 type Pick<'a> = dyn Fn(usize, &Value, &[bool]) -> Option<usize> + 'a;
 
-// shortcut: without an `id`, a replaced rule may pass its unknown keys on, and an edited one
-// may lose its own to a rule that resembles its old value; only an identity would fix it.
+// shortcut: without an `id`, a new rule may take a removed one's unknown keys, and an edited
+// one may lose its own or get another's when one is also added or removed in the same save;
+// only an identity in the file would fix it.
 
 fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
-    // The form only appends, so with nothing removed the old places still line up.
-    let none_removed = ours.len() >= base.len();
+    // The form only appends, so with no fewer items the old places mostly line up.
+    let not_shorter = ours.len() >= base.len();
     let mut used = vec![false; base.len()];
     let mut from: Vec<Option<usize>> = vec![None; ours.len()];
     // Each pass covers every item before the next, so a weaker match never takes a stronger one.
@@ -92,7 +93,7 @@ fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
     });
     pass(&|_, o, used| closest(o, base, used));
     pass(&|place, o, used| {
-        (o.get("id").is_none() && none_removed && used.get(place) == Some(&false)).then_some(place)
+        (o.get("id").is_none() && not_shorter && used.get(place) == Some(&false)).then_some(place)
     });
     ours.into_iter()
         .zip(from)
