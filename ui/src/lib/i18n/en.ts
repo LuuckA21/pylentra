@@ -95,6 +95,7 @@ export const en = {
   "form.addRemote": "Add remote forward",
   "form.dynamic": "SOCKS {n}: {bind}",
   "form.addDynamic": "+ SOCKS",
+  "form.unknownForward": "Port forward {n}",
   "form.local": "Local forward {n}",
   "form.remote": "Remote forward {n}",
   "form.bindHost": "Bind address",
@@ -319,7 +320,7 @@ export const en = {
   "library.networkKey": "key on a network path, read when connecting: {path}",
   "library.forwards": "forwards, not started automatically: {list}",
   "library.forwardsLeftOut":
-    "Port forwards left out because they need a newer version: {n}",
+    "forwards left out because they need a newer version: {n}",
   "library.exportLeftOut": "Left out because they need a newer version: {n}.",
   "library.summary":
     "Groups in the file: {new} new, {reused} already present. Snippets: {global} new global, {perConnection} tied to connections.",

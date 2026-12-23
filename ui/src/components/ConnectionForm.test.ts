@@ -448,3 +448,67 @@ test("an unknown forward cannot be edited or removed and keeps its place", async
     local,
   ]);
 });
+
+const unknown = { type: "Unknown" } as const;
+const known = {
+  type: "Local",
+  bind_host: "127.0.0.1",
+  bind_port: 5432,
+  dest_host: "db",
+  dest_port: 5432,
+  auto_start: false,
+} as const;
+
+const editBetweenUnknown = () =>
+  render(ConnectionForm, {
+    connection: saved("web", { forwards: [unknown, known, unknown] }),
+    onsaved: vi.fn(),
+    oncancel: vi.fn(),
+  });
+const savedForwards = async () => {
+  await save();
+  await waitFor(() => expect(api.connectionSave).toHaveBeenCalled());
+  return vi.mocked(api.connectionSave).mock.calls[0][0].forwards;
+};
+
+test("unknown forwards are numbered by position, like the others", () => {
+  editBetweenUnknown();
+  for (const name of ["Port forward 1", "Local forward 2", "Port forward 3"])
+    expect(screen.getByRole("group", { name })).toBeTruthy();
+});
+
+test("removing the known forward keeps both unknown ones", async () => {
+  editBetweenUnknown();
+  await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(await savedForwards()).toEqual([unknown, unknown]);
+});
+
+test("an added forward goes after the unknown ones", async () => {
+  editBetweenUnknown();
+  await fireEvent.click(screen.getByRole("button", { name: "+ SOCKS" }));
+  expect(await savedForwards()).toEqual([
+    unknown,
+    known,
+    unknown,
+    {
+      type: "Dynamic",
+      bind_host: "127.0.0.1",
+      bind_port: 1080,
+      auto_start: false,
+    },
+  ]);
+});
+
+test("a kept jump host that needs a newer version says so", () => {
+  library.connections = [saved("newer", { auth: { type: "Unknown" } })];
+  render(ConnectionForm, {
+    connection: saved("web", { jump_via: "newer" }),
+    onsaved: vi.fn(),
+    oncancel: vi.fn(),
+  });
+  expect(
+    screen.getByRole("option", {
+      name: "newer (Requires a newer version of Pylentra)",
+    }),
+  ).toBeTruthy();
+});

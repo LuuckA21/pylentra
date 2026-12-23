@@ -190,9 +190,6 @@
     border-radius: var(--radius-sm);
     cursor: pointer;
   }
-  li[aria-disabled="true"] {
-    cursor: default;
-  }
   li:hover,
   li.active {
     background: var(--surface-3);

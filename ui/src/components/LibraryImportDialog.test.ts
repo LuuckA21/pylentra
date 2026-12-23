@@ -280,7 +280,7 @@ test("a row that needs a newer version is unticked, disabled and labelled", asyn
     box("bastion").getAttribute("aria-describedby")!,
   );
   expect(note?.textContent?.trim()).toBe(
-    "Port forwards left out because they need a newer version: 1",
+    "forwards left out because they need a newer version: 1",
   );
   await fireEvent.click(importBtn(1));
   expect(api.libraryImport).toHaveBeenCalledWith(["b"]);

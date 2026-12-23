@@ -360,7 +360,11 @@
           >
             <option value="">{t("common.none")}</option>
             {#each jumpHosts as c (c.id)}
-              <option value={c.id}>{c.name}</option>
+              <option value={c.id}
+                >{needsNewer(c)
+                  ? `${c.name} (${t("compat.needsNewer")})`
+                  : c.name}</option
+              >
             {/each}
           </select>
           {@render error("jump_via")}
@@ -431,7 +435,10 @@
             </fieldset>
           {:else}
             <!-- No remove button: the core cannot tell two unknown rules apart, so dropping one would lose another's data. -->
-            <p class="hint">{t("compat.needsNewer")}</p>
+            <fieldset class="forward">
+              <legend>{t("form.unknownForward", { n: i + 1 })}</legend>
+              <p class="hint">{t("compat.needsNewer")}</p>
+            </fieldset>
           {/if}
         {/each}
         <div class="actions">
