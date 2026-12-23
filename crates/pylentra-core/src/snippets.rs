@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use ts_rs::TS;
 use uuid::Uuid;
 
-pub const SNIPPETS_VERSION: u32 = 1;
+pub const SNIPPETS_VERSION: u32 = 2;
 const MAX_NAME_CHARS: usize = 80;
 const MAX_TEXT_BYTES: usize = 65_536;
 
@@ -350,15 +350,34 @@ mod tests {
     }
 
     #[test]
+    fn snippets_v1_is_rewritten_as_v2() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("snippets.toml");
+        let id = Uuid::new_v4();
+        let text =
+            format!("version = 1\n\n[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\n");
+        fs::write(&path, text).unwrap();
+        let (mut s, outcome) = SnippetStore::load(path.clone()).unwrap();
+        assert_eq!(outcome, LoadOutcome::Ok);
+        s.upsert(snip("x", "y")).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("version = 2")
+        );
+        assert_eq!(s.list().len(), 2);
+    }
+
+    #[test]
     fn newer_version_read_only() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("snippets.toml");
         let id = Uuid::new_v4();
         let text =
-            format!("version = 2\n\n[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\n");
+            format!("version = 3\n\n[[snippets]]\nid = \"{id}\"\nname = \"n\"\ntext = \"ls\"\n");
         fs::write(&path, &text).unwrap();
         let (mut s, outcome) = SnippetStore::load(path.clone()).unwrap();
-        assert_eq!(outcome, LoadOutcome::ReadOnlyNewerVersion { found: 2 });
+        assert_eq!(outcome, LoadOutcome::ReadOnlyNewerVersion { found: 3 });
         assert_eq!(s.list().len(), 1);
         assert!(matches!(s.upsert(snip("x", "y")), Err(CoreError::ReadOnly)));
         assert!(matches!(s.delete(id), Err(CoreError::ReadOnly)));

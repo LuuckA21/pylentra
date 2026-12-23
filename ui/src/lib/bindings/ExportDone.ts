@@ -3,4 +3,8 @@
 /**
  * `snippets` is false if `snippets.toml` was unavailable and none were written.
  */
-export type ExportDone = { path: string, snippets: boolean, };
+export type ExportDone = { path: string, snippets: boolean, 
+/**
+ * Connections and forwards from a newer version that the file does not carry.
+ */
+left_out: number, };

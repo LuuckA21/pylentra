@@ -353,16 +353,17 @@ pub fn do_library_export(
     exported_at: &str,
 ) -> Result<ExportDone, ApiError> {
     let path = export_target(picked)?;
-    let (text, with_snippets) = {
+    let (text, left_out, with_snippets) = {
         let store = state.store();
         let snippets = state.snippets();
-        let text = export::export(store.library(), snippets.list(), exported_at)?;
-        (text, !snippets.is_unavailable())
+        let (text, left_out) = export::export(store.library(), snippets.list(), exported_at)?;
+        (text, left_out, !snippets.is_unavailable())
     };
     atomic_write(&path, &text)?;
     Ok(ExportDone {
         path: path.display().to_string(),
         snippets: with_snippets,
+        left_out,
     })
 }
 
@@ -1047,7 +1048,7 @@ mod tests {
         std::fs::write(
             d.path().join("connections.toml"),
             format!(
-                "version = 3\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
+                "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
             ),
         )
         .unwrap();
@@ -1071,6 +1072,71 @@ mod tests {
         for kind in [SecretKind::Password, SecretKind::Passphrase] {
             assert_eq!(secret(&state, id, kind).as_deref(), Some("s"));
         }
+    }
+
+    #[test]
+    fn connection_save_from_or_to_unknown_auth() {
+        let changes: [fn(&mut Connection); 2] = [
+            |c| c.auth = AuthMethod::Agent,
+            |c| c.host = "elsewhere.example".into(),
+        ];
+        for change in changes {
+            let d = TempDir::new().unwrap();
+            let id = Uuid::new_v4();
+            std::fs::write(
+                d.path().join("connections.toml"),
+                format!(
+                    "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
+                ),
+            )
+            .unwrap();
+            let state =
+                AppState::load(d.path(), None, None, Arc::new(MemorySecretStore::default()))
+                    .unwrap();
+            for kind in [SecretKind::Password, SecretKind::Passphrase] {
+                state
+                    .secrets
+                    .set(id, kind, &"s".to_string().into())
+                    .unwrap();
+            }
+            let mut c = do_library_get(&state).connections.remove(0);
+            change(&mut c);
+            do_connection_save(&state, c, None, None).unwrap();
+            for kind in [SecretKind::Password, SecretKind::Passphrase] {
+                assert_eq!(secret(&state, id, kind), None);
+            }
+        }
+        let (_d, state) = state_with(Arc::new(MemorySecretStore::default()));
+        let c = conn("a");
+        do_connection_save(&state, c.clone(), Some("pw".into()), None).unwrap();
+        let unknown = Connection {
+            auth: AuthMethod::Unknown,
+            host: "elsewhere.example".into(),
+            ..c.clone()
+        };
+        let err = do_connection_save(&state, unknown, None, None).unwrap_err();
+        assert_eq!(err.code, "config.needs_newer");
+        assert_eq!(
+            secret(&state, c.id, SecretKind::Password).as_deref(),
+            Some("pw")
+        );
+    }
+
+    #[test]
+    fn library_export_counts_what_it_leaves_out() {
+        let d = TempDir::new().unwrap();
+        let id = Uuid::new_v4();
+        std::fs::write(
+            d.path().join("connections.toml"),
+            format!(
+                "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Fido\" }}\n"
+            ),
+        )
+        .unwrap();
+        let state =
+            AppState::load(d.path(), None, None, Arc::new(MemorySecretStore::default())).unwrap();
+        let done = do_library_export(&state, &d.path().join("out.toml"), "2026-10-30").unwrap();
+        assert_eq!(done.left_out, 1);
     }
 
     #[test]

@@ -18,4 +18,12 @@ network_key: string | null, jump: JumpRef | null,
  * Port forwards the connection carries, as `L bind:port:dest:port`. They never start
  * by themselves after an import.
  */
-forwards: Array<string>, };
+forwards: Array<string>, 
+/**
+ * The auth type is from a newer version: the row cannot be imported.
+ */
+needs_newer: boolean, 
+/**
+ * Forwards of a type from a newer version, which the import drops.
+ */
+forwards_left_out: number, };

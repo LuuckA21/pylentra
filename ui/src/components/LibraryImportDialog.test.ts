@@ -30,6 +30,8 @@ const pick: ImportPick = {
         missing_key: null,
         network_key: null,
         forwards: [],
+        needs_newer: false,
+        forwards_left_out: 0,
         jump: null,
       },
       {
@@ -41,6 +43,8 @@ const pick: ImportPick = {
         missing_key: "/home/u/.ssh/id_app",
         network_key: null,
         forwards: [],
+        needs_newer: false,
+        forwards_left_out: 0,
         jump: { name: "bastion", in_file: "b", existing: false },
       },
       {
@@ -52,6 +56,8 @@ const pick: ImportPick = {
         missing_key: null,
         network_key: null,
         forwards: [],
+        needs_newer: false,
+        forwards_left_out: 0,
         jump: null,
       },
     ],

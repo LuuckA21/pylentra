@@ -57,6 +57,7 @@ test("export reports the path", async () => {
   vi.mocked(api.libraryExport).mockResolvedValue({
     path: "/x/a.toml",
     snippets: true,
+    left_out: 0,
   });
   await exportLibrary();
   expect(messages()).toEqual([["success", "Library exported to /x/a.toml"]]);
@@ -66,6 +67,7 @@ test("export warns when snippets were left out", async () => {
   vi.mocked(api.libraryExport).mockResolvedValue({
     path: "/x/a.toml",
     snippets: false,
+    left_out: 0,
   });
   await exportLibrary();
   expect(messages()).toEqual([
@@ -149,6 +151,8 @@ const row = (jump: ImportRow["jump"]): ImportRow => ({
   missing_key: null,
   network_key: null,
   forwards: [],
+  needs_newer: false,
+  forwards_left_out: 0,
   jump,
 });
 

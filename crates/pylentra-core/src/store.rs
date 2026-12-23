@@ -12,7 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ts_rs::TS;
 use uuid::Uuid;
 
-pub const CONNECTIONS_VERSION: u32 = 3;
+/// Within 1.x only add optional fields or new `type` values, never raise the number: an
+/// older version opens a higher one read-only.
+pub const CONNECTIONS_VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, TS)]
 #[ts(export)]
@@ -379,7 +381,7 @@ impl ConnectionStore {
 
 /// A new connection has no file table to take unknown data from: an unknown auth is
 /// refused, unknown forwards are left behind.
-fn strip_unknown(c: &mut Connection) -> Result<(), CoreError> {
+pub(crate) fn strip_unknown(c: &mut Connection) -> Result<(), CoreError> {
     if c.auth == AuthMethod::Unknown {
         return Err(CoreError::NeedsNewer);
     }
@@ -571,7 +573,7 @@ mod tests {
     #[test]
     fn missing_file_creates_empty() {
         let (_d, s) = store();
-        assert_eq!(s.library().version, 3);
+        assert_eq!(s.library().version, 4);
         assert!(s.library().groups.is_empty() && s.library().connections.is_empty());
     }
 
@@ -687,12 +689,12 @@ mod tests {
         );
         assert!(before["connections"][0].get("futuro_c").is_some());
         assert_eq!(after["connections"][0]["color"].as_integer(), Some(5));
-        assert_eq!(after["version"].as_integer(), Some(3));
+        assert_eq!(after["version"].as_integer(), Some(4));
         let (again, outcome) = ConnectionStore::load(path).unwrap();
         assert!(matches!(outcome, LoadOutcome::Ok));
         assert_eq!(again.library(), s.library());
         assert_eq!(again.get(id).unwrap().color, None);
-        assert_eq!(again.library().version, 3);
+        assert_eq!(again.library().version, 4);
     }
 
     fn with_future(path: &Path, id: Uuid, gid: Uuid) {
@@ -839,7 +841,7 @@ mod tests {
         fs::write(
             &path,
             format!(
-                "version = 3\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\n{rest}"
+                "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\n{rest}"
             ),
         )
         .unwrap();
@@ -1046,20 +1048,20 @@ mod tests {
         let path = dir.path().join("connections.toml");
         let id = Uuid::new_v4();
         let text = format!(
-            "version = 4\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Agent\" }}\n"
+            "version = 5\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Agent\" }}\n"
         );
         fs::write(&path, &text).unwrap();
         (path, text)
     }
 
     #[test]
-    fn v4_is_read_only() {
+    fn v5_is_read_only() {
         let d = TempDir::new().unwrap();
         let (path, text) = newer_file(&d);
         let (mut s, outcome) = ConnectionStore::load(path.clone()).unwrap();
         assert!(matches!(
             outcome,
-            LoadOutcome::ReadOnlyNewerVersion { found: 4 }
+            LoadOutcome::ReadOnlyNewerVersion { found: 5 }
         ));
         assert_eq!(s.library().connections.len(), 1);
         let id = s.library().connections[0].id;
@@ -1157,7 +1159,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_file_loads_and_is_rewritten_as_v3() {
+    fn v1_file_loads_and_is_rewritten_as_v4() {
         let d = TempDir::new().unwrap();
         let path = d.path().join("connections.toml");
         let id = Uuid::new_v4();
@@ -1174,8 +1176,27 @@ mod tests {
         assert!(
             fs::read_to_string(&path)
                 .unwrap()
-                .starts_with("version = 3")
+                .starts_with("version = 4")
         );
+    }
+
+    #[test]
+    fn v3_loads_and_is_rewritten_as_v4() {
+        let d = TempDir::new().unwrap();
+        let path = d.path().join("connections.toml");
+        let id = Uuid::new_v4();
+        fs::write(
+            &path,
+            format!(
+                "version = 3\n\n[[connections]]\nid = \"{id}\"\nname = \"n\"\nhost = \"h\"\nusername = \"u\"\nauth = {{ type = \"Agent\" }}\n"
+            ),
+        )
+        .unwrap();
+        let (mut s, outcome) = ConnectionStore::load(path.clone()).unwrap();
+        assert!(matches!(outcome, LoadOutcome::Ok));
+        s.upsert_connection(conn("x")).unwrap();
+        assert_eq!(table(&path)["version"].as_integer(), Some(4));
+        assert_eq!(s.get(id).unwrap().name, "n");
     }
 
     #[test]
