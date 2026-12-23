@@ -17,7 +17,7 @@ From this version on, saved files stay compatible (issue #33). The format of con
 ### Changed
 
 - Saved connections are now format version 4, snippets version 2 and exports version 2, and these stay the same from 0.11 through all of 1.x. Files from older versions still open without losing anything.
-- Saving keeps fields, colors, icons, themes and types this version does not know, unless you change that very value. One exception: if a single save edits a port forward and also removes or replaces another one, data a newer version stored in the edited forward can be lost or move to the other one.
+- Saving keeps fields, colors, icons, themes and types this version does not know, unless you change that very value. One exception: port forwards have no fixed identity in the file. If a single save edits one and also adds, removes or replaces another, data a newer version stored in them can, in rare cases, be lost or move from one to the other.
 
 ### Security
 

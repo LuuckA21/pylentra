@@ -66,9 +66,8 @@ fn keep_table(ours: Table, base: &Table, raw: &Table) -> Table {
 /// Which base item the new one at a place comes from.
 type Pick<'a> = dyn Fn(usize, &Value, &[bool]) -> Option<usize> + 'a;
 
-// shortcut: without an `id`, with a removal or a replacement in the same save, an edited rule
-// can lose its unknown keys or get those of the other one; only an identity in the file could
-// tell them apart.
+// shortcut: without an `id`, a replaced rule may pass its unknown keys on, and an edited one
+// may lose its own to a rule that resembles its old value; only an identity would fix it.
 
 fn keep_items(ours: Vec<Value>, base: &[Value], raw: &[Value]) -> Vec<Value> {
     // The form only appends, so with nothing removed the old places still line up.

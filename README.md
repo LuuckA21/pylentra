@@ -51,9 +51,10 @@ cover moving between versions:
   move or delete it, but not open, edit or duplicate it. A port forward of an
   unknown type never starts and carries the same label; the rest of the
   connection works.
-- One exception: if a single save edits a port forward and also removes or
-  replaces another one, data a newer version stored in the edited forward can be
-  lost or move to the other one.
+- One exception: port forwards have no fixed identity in the file. If a single
+  save edits one and also adds, removes or replaces another, data a newer
+  version stored in them can, in rare cases, be lost or move from one to the
+  other.
 - An export leaves out connections and port forwards of an unknown type and
   says how many. The snippets of a left-out connection, and details this version
   does not know, are not exported either. An import shows such connections as
