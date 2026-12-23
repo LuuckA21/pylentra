@@ -4,6 +4,12 @@ All notable changes to Pylentra are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- Dependencies updated for new advisories in `curve25519-dalek`, `p521`/`ecdsa`, `serde_json`, `url` and `cookie`. P-521 user keys do not need to be replaced: Pylentra always signed with plain SHA-512, which the `p521` advisory (RUSTSEC-2026-0662) lists as safe.
+
 ## [0.10.0] - 2026-11-16
 
 Nothing saved changes format: going back to 0.9.x loses nothing.
