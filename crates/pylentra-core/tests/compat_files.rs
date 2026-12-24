@@ -172,7 +172,7 @@ fn every_released_version_opens_without_loss() {
         .map(|e| e.unwrap().path())
         .filter(|p| p.is_dir() && !p.ends_with("future"))
         .collect();
-    assert_eq!(dirs.len(), 17, "one folder per released tag");
+    assert_eq!(dirs.len(), 18, "one folder per released tag");
     let (mut with_snippets, mut with_export) = (0, 0);
     for dir in dirs {
         let tmp = copy_of(&dir);
@@ -198,7 +198,7 @@ fn every_released_version_opens_without_loss() {
         assert_known_hosts(tmp.path().join("known_hosts"));
     }
     // Snippets since 0.3.0, export since 0.6.0.
-    assert_eq!((with_snippets, with_export), (12, 7));
+    assert_eq!((with_snippets, with_export), (13, 8));
 }
 
 #[test]

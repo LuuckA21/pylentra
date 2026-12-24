@@ -2,7 +2,7 @@
 
 `compat_files.rs` opens them with the current code. One folder per tag, holding what that
 release's own types and stores write: `connections.toml`, `settings.toml`, `known_hosts`,
-`snippets.toml` (from 0.3.0) and `export.toml` (from 0.6.0). All 17 tags build; no file is
+`snippets.toml` (from 0.3.0) and `export.toml` (from 0.6.0). Every tag built; no file is
 written by hand. `future/` is hand-written: a version that does not exist yet.
 
 Never edit a tag folder to make a test pass: a failure there is data a user would lose.

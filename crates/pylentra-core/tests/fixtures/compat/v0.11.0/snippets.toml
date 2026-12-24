@@ -1,0 +1,16 @@
+version = 2
+
+[[snippets]]
+id = "00000000-0000-4000-8000-000000000201"
+name = "uptime"
+text = """
+uptime
+df -h"""
+run = true
+
+[[snippets]]
+id = "00000000-0000-4000-8000-000000000202"
+name = "logs"
+text = "journalctl -f"
+run = true
+connection_id = "00000000-0000-4000-8000-000000000001"
